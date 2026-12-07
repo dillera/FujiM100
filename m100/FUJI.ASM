@@ -114,16 +114,22 @@ SEND:   CALL PREP
         RNZ
         JMP  TXFRM
 
+; XFER runs the whole exchange with interrupts off: the ROM's RST 7.5 handler
+; re-enables RST 6.5 (SIM 09H) whenever it runs, so a reply byte landing in the
+; gap between the last request byte and RECV's DI would be eaten by the ROM's
+; own RS-232 handler.
 XFER:   CALL PREP
         RNZ
+        DI
         CALL TXFRM
-        RC
-        ; fall through into RECV
+        JNC  RECV2
+        EI                    ; TX timeout: STAT already set by TXB
+        RET
 
 ; ---------------------------------------------------------------- RECV
 ; Receive one SLIP frame into RXBUF, un-escape, validate length + checksum.
 RECV:   DI                    ; the UART holds one byte; nothing may delay us
-        LXI  H,RXBUF
+RECV2:  LXI  H,RXBUF
         LXI  B,0              ; BC = byte count
 RXSYNC: CALL RXB              ; skip anything before the opening END
         JC   RXTMO
