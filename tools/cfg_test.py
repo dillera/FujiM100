@@ -100,13 +100,13 @@ def main() -> int:
         # Clock
         step(s, 'key "2"', 6, "Clock set:")
         step(s, "key enter", 2, "FujiNet CONFIG")
-        # Files: accept the default host:/ URI
-        step(s, 'key "3"', 2, "Directory URI")
-        screen = step(s, "key enter", 7, "SAMPLE01.TXT")
+        # Files: a full URI (anything with ':') bypasses the TNFS host shortcut
+        step(s, 'key "3"', 2, "TNFS host")
+        screen = step(s, 'key "host:/" enter', 7, "SAMPLE01.TXT")
         index = next(line.split()[0] for line in screen if "SAMPLE01.TXT" in line)
         step(s, f'key "{index}"', 3, "Save as")
         step(s, "key enter", 8, "Saved SAMPLE.DO")
-        step(s, "key enter", 3, "pick")                         # back to the listing
+        step(s, "key enter", 3, " open ")                       # back to the listing
         step(s, 'key "q"', 2, "FujiNet CONFIG")
         step(s, 'key "q"', 4)                                   # MENU
         # Verify the downloaded file from BASIC

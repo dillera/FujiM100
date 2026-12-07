@@ -71,7 +71,8 @@ BASE:   JMP  INIT             ; 60416
 STAT:   DB   0                ; 60434
 RXLEN:  DW   0                ; 60435
 TMO:    DB   30               ; 60437  tenths of a second
-VERS:   DB   1                ; 60438
+VERS:   DB   2                ; 60438
+XFLAG:  DB   0                ; 60439  1 while RECV runs on behalf of XFER
 
 ; ---------------------------------------------------------------- INIT
 INIT:   DI
@@ -121,6 +122,8 @@ SEND:   CALL PREP
 XFER:   CALL PREP
         RNZ
         DI
+        MVI  A,1              ; only accept the reply to this request
+        STA  XFLAG
         CALL TXFRM
         JNC  RECV2
         EI                    ; TX timeout: STAT already set by TXB
@@ -129,6 +132,8 @@ XFER:   CALL PREP
 ; ---------------------------------------------------------------- RECV
 ; Receive one SLIP frame into RXBUF, un-escape, validate length + checksum.
 RECV:   DI                    ; the UART holds one byte; nothing may delay us
+        XRA  A
+        STA  XFLAG
 RECV2:  LXI  H,RXBUF
         LXI  B,0              ; BC = byte count
 RXSYNC: CALL RXB              ; skip anything before the opening END
@@ -193,7 +198,21 @@ RXLEN2: LDA  RXBUF+2          ; length field must equal what we decoded
         STA  RXBUF+4          ; put the wire value back
         CMP  C
         JNZ  RXBADC
-        XRA  A
+        ; For XFER, a valid frame for some other device/command is a late
+        ; reply to an earlier request that timed out: drop it and keep
+        ; listening (each wait is still bounded by TMO).
+        LDA  XFLAG
+        ORA  A
+        JZ   RXOK
+        LXI  H,TXBUF
+        LDA  RXBUF
+        CMP  M
+        JNZ  RECV2
+        INX  H
+        LDA  RXBUF+1
+        CMP  M
+        JNZ  RECV2
+RXOK:   XRA  A
         STA  STAT
         EI
         RET

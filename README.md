@@ -17,6 +17,7 @@ RS-232 buffer. Verified on the emulator against the real daemon:
 - `tools/big_test.py` — FileDevice directory listing, 407-byte reply received intact
   (16-bit length, checksum verified, every entry present).
 
+- `tools/tnfs_test.py` — browses a live TNFS server (`fujinet.diller.org` by default) through the CONFIG app: host-only entry, descend, Up, remembered host.
 - `tools/cfg_test.py` — drives the **CONFIG app** (`m100/FNCFG.DO`) screen by screen:
   info, clock set, browse `host:/`, download a file into a Model 100 RAM file,
   read it back from BASIC.
@@ -113,7 +114,7 @@ EC00-EFFF  code                       F000 (61440) TXBUF: dev,cmd,lenL,lenH,cksu
 F100-F5EF  RXBUF (61696, 1264 bytes)  decoded reply: dev,cmd,len(2),cksum,descr,status,payload...
 60434 STAT   0 ok, 1 rx timeout, 2 bad checksum, 3 rx overflow, 4 >250 params,
              5 device status≠0 (SETCLK), 6 tx timeout, 7 short reply, 8 length mismatch
-60435 RXLEN  (2 bytes)      60437 TMO  receive timeout in 0.1 s (default 30)      60438 VERS
+60435 RXLEN  (2 bytes)      60437 TMO  receive timeout in 0.1 s (default 30)      60438 VERS      60439 XFLAG
 ```
 
 Sending a request from BASIC: POKE device at 61440, command at 61441, descr at
@@ -140,7 +141,7 @@ files must be in RAM). Menu:
 |-----|--------|-----------------|
 | 1 | FujiNet info — firmware version and build profile | FUJI `GET_INFO` (0x70/0x01) |
 | 2 | Set the Model 100 clock | driver `SETCLK` (CLOCK `GET_TIME_FORMAT`) |
-| 3 | File browser — any URI (`host:/`, `tnfs://host/path/`, ...), 6 entries per screen, `N`/`P` pages, `U` parent, digit selects; a directory descends, a file downloads into a RAM `.DO` file (name defaults to the first 6 characters) | FILE `LIST_PAGES` (0xFE/0x07), FILE `READ` (0xFE/0x03) in 1 KB chunks |
+| 3 | TNFS browser — type just a host (`fujinet.diller.org`) and it opens `tnfs://host/`; the host is remembered in `FNHOST.DO` so Enter reuses it. Anything with a `:` is taken as a full URI (`host:/`, `tnfs://host/path/`). 6 entries per screen, `N`/`P` pages, `U` parent (stops at the server root), digit opens; a directory descends, a file downloads into a RAM `.DO` file | FILE `LIST_PAGES` (0xFE/0x07), FILE `READ` (0xFE/0x03) in 1 KB chunks |
 | 4 | Wi-Fi — adapter MAC, join status, `J` to join an SSID | WIFI `GET_ADAPTER_INFO`/`GET_JOIN_STATUS`/`TRY_JOIN` (0xF3) |
 | Q | Back to the Model 100 MENU (closes the port) | driver `CLOSE` |
 
