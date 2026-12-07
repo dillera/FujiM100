@@ -3,5 +3,5 @@
 	url = https://github.com/fujinet-nio/fujinet-nio.git
 [submodule "virtualt"]
 	path = virtualt
-	url = https://git.code.sf.net/p/virtualt/code
+	url = https://github.com/dillera/VirtualT2000.git
 	branch = fujim100-macos

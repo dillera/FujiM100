@@ -171,12 +171,11 @@ Three fixes were required for VirtualT 1.8 on macOS; none are upstream.
 | `src/display.cpp` | FLTK 1.4 on macOS reports a shifted punctuation key as the shifted character (`Fl::event_key()` = `"`, `:`, `?`, `{` ...), which has no slot in the Model 100 key matrix, so Shift+' typed nothing | `vt_unshift_key()` maps it back to the physical key and presses Shift; `VT_KEYDEBUG=1` logs every host key event |
 | `src/m100emu.c` | RAM (`M100/RAM.bin`) and the emulated clock are only saved on a clean exit; SIGTERM/SIGINT called `bail()` and lost everything, and any crash lost the session | signals request a clean exit (second signal kills); RAM autosaved every `VT_AUTOSAVE_SECS` s (default 30, 0 off) from the emulation thread |
 
-The fixes live as commits on the `fujim100-macos` branch of the `virtualt` submodule
-(`.gitmodules` tracks that branch); the patch file is the same diff against upstream
-`e04db41` for anyone with a plain VirtualT checkout. The submodule's remote is
-SourceForge, which we cannot push to, so a fresh clone of this repo needs the patch
-applied (or the branch fetched from a machine that has it) until the fixes land
-upstream or on a public fork.
+The fixes live as commits on the `fujim100-macos` branch of
+[dillera/VirtualT2000](https://github.com/dillera/VirtualT2000), a fork of VirtualT's
+SourceForge master (`e04db41`), which is what the `virtualt` submodule points at
+(`.gitmodules` tracks that branch; `master` there mirrors upstream). The patch file is
+the same diff against `e04db41` for anyone with a plain VirtualT checkout.
 
 **RAM persistence:** VirtualT keeps the Model 100's 32 KB RAM in `virtualt/M100/RAM.bin`
 across launches (loaded files, BASIC programs, clock). Stop it with
