@@ -60,6 +60,7 @@ scripts/build-m100.sh           # m100/FUJI.ASM -> m100/FUJI.CO (+ .LST, .SYM)
 
 scripts/start-nio.sh            # terminal 1 — prints the PTY it created
 scripts/start-virtualt.sh       # terminal 2 — opens the emulator window, socket on :20000
+scripts/stop-virtualt.sh        # clean stop: writes virtualt/M100/RAM.bin (files, clock survive)
 
 python3 tools/co_test.py        # driver: clock round trip + set the M100 clock
 python3 tools/big_test.py       # driver: 400+ byte directory listing
@@ -168,6 +169,19 @@ Three fixes were required for VirtualT 1.8 on macOS; none are upstream.
 | `src/remote.cpp` | Socket thread called `Fl::wait()` to pace keystrokes/steps → AppKit aborts (`nextEventMatchingMask should only be called from the Main Thread`) | `remote_wait()` sleeps instead |
 | `src/display.cpp` | `reset`/`cold_boot`/`model` from the socket thread reach `Fl::check()` via status-label updates → same abort | `vt_gui_check()` only pumps on the GUI thread |
 | `src/display.cpp` | FLTK 1.4 on macOS reports a shifted punctuation key as the shifted character (`Fl::event_key()` = `"`, `:`, `?`, `{` ...), which has no slot in the Model 100 key matrix, so Shift+' typed nothing | `vt_unshift_key()` maps it back to the physical key and presses Shift; `VT_KEYDEBUG=1` logs every host key event |
+| `src/m100emu.c` | RAM (`M100/RAM.bin`) and the emulated clock are only saved on a clean exit; SIGTERM/SIGINT called `bail()` and lost everything, and any crash lost the session | signals request a clean exit (second signal kills); RAM autosaved every `VT_AUTOSAVE_SECS` s (default 30, 0 off) from the emulation thread |
+
+The fixes live as commits on the `fujim100-macos` branch of the `virtualt` submodule
+(`.gitmodules` tracks that branch); the patch file is the same diff against upstream
+`e04db41` for anyone with a plain VirtualT checkout. The submodule's remote is
+SourceForge, which we cannot push to, so a fresh clone of this repo needs the patch
+applied (or the branch fetched from a machine that has it) until the fixes land
+upstream or on a public fork.
+
+**RAM persistence:** VirtualT keeps the Model 100's 32 KB RAM in `virtualt/M100/RAM.bin`
+across launches (loaded files, BASIC programs, clock). Stop it with
+`scripts/stop-virtualt.sh`, File → Exit, or SIGTERM; killing it with SIGKILL loses at
+most the last autosave interval. Delete `RAM.bin` for a factory-fresh machine.
 
 Build quirks: the GNUmakefile's macOS branch tests for `/Developer/Tools/Rez` (long
 gone) and `fltk-config --libs` referenced a stale libpng Cellar path, hence the

@@ -29,6 +29,7 @@ EOF
 fi
 [ -L "$ROOT/run/fujinet-m100.pty" ] || echo "warning: $ROOT/run/fujinet-m100.pty missing - start fujinet-nio first"
 cd "$ROOT/virtualt"
-# Keep stdin open: VirtualT 1.8 has a stdin console (patched here to stop on EOF,
-# but a live pipe is still the tidiest).
-tail -f /dev/null | exec ./virtualt -p "$PORT" "$@"
+# RAM persists in virtualt/M100/RAM.bin: written on clean exit (File->Exit,
+# scripts/stop-virtualt.sh, SIGTERM) and autosaved every VT_AUTOSAVE_SECS
+# seconds (default 30, 0 disables). The stdin console stops at EOF (patched).
+exec ./virtualt -p "$PORT" "$@" < /dev/null
