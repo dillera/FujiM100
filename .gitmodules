@@ -1,0 +1,6 @@
+[submodule "fujinet-nio"]
+	path = fujinet-nio
+	url = https://github.com/fujinet-nio/fujinet-nio.git
+[submodule "virtualt"]
+	path = virtualt
+	url = https://git.code.sf.net/p/virtualt/code

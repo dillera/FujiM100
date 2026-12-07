@@ -1,0 +1,8 @@
+# runtime state: daemon data dir, logs, PTY symlink
+run/
+# assembler by-products (FUJI.CO itself is committed)
+m100/*.LST
+m100/*.SYM
+__pycache__/
+*.pyc
+.DS_Store

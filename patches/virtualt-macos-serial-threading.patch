@@ -1,0 +1,219 @@
+diff --git a/src/display.cpp b/src/display.cpp
+index 8dbaa46..d22864a 100644
+--- a/src/display.cpp
++++ b/src/display.cpp
+@@ -108,7 +108,29 @@ Fl_Box			*gpCode, *gpGraph, *gpKey, *gpSpeed, *gpCaps, *gpKeyInfo;
+ Fl_Action_Icon	*gpPrint;
+ Fl_Box			*gpMap = NULL;
+ Fl_Menu_Bar		*Menu;
+-Fl_Preferences	virtualt_prefs(Fl_Preferences::USER, "virtualt.", "virtualt" ); 
++Fl_Preferences	virtualt_prefs(Fl_Preferences::USER, "virtualt.", "virtualt" );
++
++/*
++=============================================================================
++vt_gui_check:	Pump FLTK events, but only from the main (GUI) thread.
++
++				Several status-label updates below are reachable from the
++				remote-control socket thread (reset, cold_boot, model, ...).
++				Fl::check() must only run on the main thread -- AppKit aborts
++				the process otherwise on macOS -- so other threads simply
++				skip the pump; the label is picked up on the next redraw.
++=============================================================================
++*/
++#include <pthread.h>
++static pthread_t	gGuiThreadId = pthread_self();	/* static init runs on main thread */
++
++static void vt_gui_check(void)
++{
++	if (gNoGUI)
++		return;
++	if (pthread_equal(pthread_self(), gGuiThreadId))
++		Fl::check();
++}
+ char			gsMenuROM[40];
+ char			gDelayedError[128] = {0};
+ int				MultFact = 3;
+@@ -570,7 +592,7 @@ extern "C" void resize_window()
+ 	}
+ 	gpDisp->CalcScreenCoords();
+ 
+-	Fl::check();
++	vt_gui_check();
+ 	MainWin->redraw();
+ }
+ 
+@@ -2631,7 +2653,7 @@ void display_cpu_speed(void)
+ 		sprintf(label, "%4.2f Mhz", cpu_speed);
+ 	else
+ 		sprintf(label, "%4.1f Mhz", cpu_speed + .05);
+-	Fl::check();
++	vt_gui_check();
+ 	gpSpeed->label(label);
+ }
+ 
+@@ -2641,7 +2663,7 @@ void display_map_mode(char *str)
+ 		return;
+ 
+ 	strcpy(mapStr, str);
+-	Fl::check();
++	vt_gui_check();
+ 	gpMap->label(mapStr);
+ }
+ 
+diff --git a/src/remote.cpp b/src/remote.cpp
+index 1fd7b21..cebdcc9 100644
+--- a/src/remote.cpp
++++ b/src/remote.cpp
+@@ -102,6 +102,30 @@ FILE*				gTraceFileFd;
+ VTDis				gTraceDis;
+ char				gTelnetCR;
+ std::string			gLineTerm = "\n";
++
++#ifndef WIN32
++#include <unistd.h>
++#endif
++
++/*
++=======================================================
++remote_wait:  Pause the remote-control (socket) thread.
++
++The socket interface runs on its own thread and only
++needs to yield while the emulation thread completes a
++keystroke, single step, etc.  Fl::wait() must only be
++called from the main GUI thread (AppKit aborts the
++process otherwise on macOS), so sleep instead.
++=======================================================
++*/
++static void remote_wait(double seconds)
++{
++#ifdef WIN32
++	Fl::wait(seconds);
++#else
++	usleep((useconds_t) (seconds * 1000000.0));
++#endif
++}
+ std::string			gOk = "Ok> ";
+ std::string			gParamError = "Parameter Error\nOk >";
+ std::string			gTelnetCmd;
+@@ -741,7 +765,7 @@ std::string cmd_step(ServerSocket& sock, std::string& args)
+ 		unlock_remote();
+ 
+ 		while (gSingleStep)
+-			Fl::wait(0.001);
++			remote_wait(0.001);
+ 	}
+ 	
+ 	return gOk;
+@@ -825,7 +849,7 @@ std::string cmd_step_over(ServerSocket& sock, std::string& args)
+ 
+ 			// Wait for the processor to stop again
+ 			while (!gStopped)
+-				Fl::wait(0.001);
++				remote_wait(0.001);
+ 
+ //			gRemoteBreak[addr] = saveBrk;
+ 			gStepOverBreak = 0;
+@@ -839,7 +863,7 @@ std::string cmd_step_over(ServerSocket& sock, std::string& args)
+ 
+ 			// Wait for single step to complete
+ 			while (gSingleStep)
+-				Fl::wait(0.001);
++				remote_wait(0.001);
+ 		}
+ 	}
+ 	
+@@ -1675,10 +1699,10 @@ std::string cmd_list_break(ServerSocket& sock, std::string& args)
+ void key_delay(void)
+ {
+ 	while (gSimKey != 0)
+-		Fl::wait(0.001);
++		remote_wait(0.001);
+ 
+ 	while (gDelayUpdateKeys)
+-		Fl::wait(0.001);
++		remote_wait(0.001);
+ }
+ /*
+ =======================================================
+@@ -2034,7 +2058,7 @@ std::string cmd_model(ServerSocket& sock, std::string& args)
+ 	else
+ 		return gParamError;
+ 
+-	Fl::wait(0.25);
++	remote_wait(0.25);
+ 	return gOk;
+ }
+ 
+@@ -3336,6 +3360,11 @@ void* console_control(void* pArg)
+ 		// Get next character
+ 		int ch = fgetc(stdin);
+ 
++		// stdin closed (e.g. launched with </dev/null): stop reading the
++		// console instead of spinning forever on EOF.
++		if (ch == EOF)
++			break;
++
+ 		// Validate command length
+ 		if (cmdLen < sizeof(cmdLine)-1)
+ 		{
+@@ -3444,7 +3473,7 @@ void deinit_remote(void)
+ 	{
+ 		if (gSocket.socketOpened == FALSE)
+ 			break;
+-		Fl::wait(.01);
++		remote_wait(.01);
+ 	}
+ }
+ 
+@@ -3768,14 +3797,27 @@ void remote_process_console_input(void)
+ 	int						ch;
+ 	static	char			cmdLine[256];
+ 	static	unsigned int	cmdLen = 0;
++	static	int				consoleEof = 0;
+ 	std::string  			ret;
+ 
++	// Once stdin has hit EOF there is nothing more to read; bail out
++	// immediately so the caller doesn't spin printing errors.
++	if (consoleEof)
++		return;
++
+ 	// Get the character from the console
+ 	while (1)
+ 	{
+ 		// Get next character
+ 		ch = fgetc(stdin);
+ 
++		// stdin closed (e.g. launched with </dev/null)
++		if (ch == EOF)
++		{
++			consoleEof = 1;
++			return;
++		}
++
+ 		// Validate command length
+ 		if (cmdLen < sizeof(cmdLine)-1)
+ 		{
+diff --git a/src/serial.c b/src/serial.c
+index be4cc9b..68c7eef 100644
+--- a/src/serial.c
++++ b/src/serial.c
+@@ -969,12 +969,17 @@ int ser_open_port(void)
+ 
+ 			tcgetattr(sp.fd, &options);
+ 
+-			// turn off any line editing (raw mode)
+-			options.c_lflag &= ~(ICANON | ECHO | ECHOE | ISIG);
++			// Fully raw 8-bit path: no CR/NL translation, no output
++			// post-processing, no echo, no signals.  Required for binary
++			// protocols (e.g. SLIP-framed FujiBus) over a PTY or USB-serial
++			// device whose default line discipline would otherwise rewrite
++			// 0x0A/0x0D bytes.
++			cfmakeraw(&options);
+ 
+ 			// disable automatic flow control
+ 			options.c_iflag &= ~(IXON | IXOFF | IXANY);
+ 			options.c_cflag &= ~CRTSCTS;
++			options.c_cflag |= (CLOCAL | CREAD);
+ 
+ 			tcsetattr(sp.fd, TCSANOW, &options);
+ 		}
