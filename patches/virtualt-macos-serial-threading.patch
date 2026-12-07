@@ -1,5 +1,5 @@
 diff --git a/src/display.cpp b/src/display.cpp
-index 8dbaa46..d22864a 100644
+index 8dbaa46..a0b86d3 100644
 --- a/src/display.cpp
 +++ b/src/display.cpp
 @@ -108,7 +108,29 @@ Fl_Box			*gpCode, *gpGraph, *gpKey, *gpSpeed, *gpCaps, *gpKeyInfo;
@@ -60,6 +60,79 @@ index 8dbaa46..d22864a 100644
  	gpMap->label(mapStr);
  }
  
+@@ -3576,6 +3598,31 @@ int T100_Disp::MouseMoveInText(int mx, int my)
+ Window handler for all events.
+ ==========================================================================
+ */
++// macOS / FLTK 1.4: for a shifted punctuation key Fl::event_key() reports the
++// shifted character ('"', ':', '{', ...) rather than the physical key, so the
++// Model 100 matrix lookup below finds nothing and the key is silently lost.
++// Map it back to the unshifted key; the caller treats Shift as held.
++static int vt_unshift_key(unsigned int *key)
++{
++	static const char *shifted   = "~!@#$%^&*()_+{}|:\"<>?";
++	static const char *unshifted = "`1234567890-=[]\\;',./";
++	if (*key < 0x21 || *key > 0x7E)
++		return 0;
++	const char *p = strchr(shifted, (int) *key);
++	if (p == NULL)
++		return 0;
++	*key = (unsigned char) unshifted[p - shifted];
++	return 1;
++}
++
++static int vt_key_debug(void)
++{
++	static int flag = -1;
++	if (flag < 0)
++		flag = getenv("VT_KEYDEBUG") != NULL;
++	return flag;
++}
++
+ // Handle mouse events, key events, focus events, etc.
+ char	keylabel[128];
+ int T100_Disp::handle(int event)
+@@ -3584,6 +3631,7 @@ int T100_Disp::handle(int event)
+ 	//char	isSpecialKey = 1;
+ 	int		c;
+ 	int		simulated;
++	int		shiftedPunct = 0;
+ 	get_key_t	get_key;
+ 	event_key_t	event_key;
+ 
+@@ -3794,6 +3842,11 @@ int T100_Disp::handle(int event)
+ 		// Get the Key that was pressed
+ 		//key = Fl::event_key();
+ 		key = event_key();
++		if (vt_key_debug() && !simulated)
++			fprintf(stderr, "keyup   sym=0x%X text='%s' shift=%d\n", key, Fl::event_text(),
++				(get_key(FL_Shift_L) || get_key(FL_Shift_R)) ? 1 : 0);
++		if (!simulated)
++			vt_unshift_key(&key);
+ 		switch (key)
+ 		{
+ 		case FL_Escape:
+@@ -4231,6 +4284,11 @@ int T100_Disp::handle(int event)
+ 
+ 		// Get the Key that was pressed
+ 		key = event_key();
++		if (vt_key_debug() && !simulated)
++			fprintf(stderr, "keydown sym=0x%X text='%s' shift=%d special=0x%08X\n", key, Fl::event_text(),
++				(get_key(FL_Shift_L) || get_key(FL_Shift_R)) ? 1 : 0, gSpecialKeys);
++		if (!simulated)
++			shiftedPunct = vt_unshift_key(&key);
+ 		switch (key)
+ 		{
+ 		case FL_Escape:
+@@ -4345,6 +4403,8 @@ int T100_Disp::handle(int event)
+ 		default:
+ 			key &= 0x7F;
+ 			gKeyStates[key] = 1;
++			if (shiftedPunct)
++				gSpecialKeys &= ~MT_SHIFT;	// the host reported the shifted char: Shift is down
+ 			if (key == 0x20)
+ 			{
+ 				gSpecialKeys &= ~MT_SPACE;
 diff --git a/src/remote.cpp b/src/remote.cpp
 index 1fd7b21..cebdcc9 100644
 --- a/src/remote.cpp

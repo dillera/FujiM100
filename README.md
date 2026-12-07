@@ -167,6 +167,7 @@ Three fixes were required for VirtualT 1.8 on macOS; none are upstream.
 | `src/remote.cpp` | stdin console spins forever printing `Command line too long` when stdin is at EOF (e.g. `</dev/null`), flooding the log | stop on `EOF` |
 | `src/remote.cpp` | Socket thread called `Fl::wait()` to pace keystrokes/steps → AppKit aborts (`nextEventMatchingMask should only be called from the Main Thread`) | `remote_wait()` sleeps instead |
 | `src/display.cpp` | `reset`/`cold_boot`/`model` from the socket thread reach `Fl::check()` via status-label updates → same abort | `vt_gui_check()` only pumps on the GUI thread |
+| `src/display.cpp` | FLTK 1.4 on macOS reports a shifted punctuation key as the shifted character (`Fl::event_key()` = `"`, `:`, `?`, `{` ...), which has no slot in the Model 100 key matrix, so Shift+' typed nothing | `vt_unshift_key()` maps it back to the physical key and presses Shift; `VT_KEYDEBUG=1` logs every host key event |
 
 Build quirks: the GNUmakefile's macOS branch tests for `/Developer/Tools/Rez` (long
 gone) and `fltk-config --libs` referenced a stale libpng Cellar path, hence the
