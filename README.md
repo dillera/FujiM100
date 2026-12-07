@@ -17,6 +17,10 @@ RS-232 buffer. Verified on the emulator against the real daemon:
 - `tools/big_test.py` — FileDevice directory listing, 407-byte reply received intact
   (16-bit length, checksum verified, every entry present).
 
+- `tools/cfg_test.py` — drives the **CONFIG app** (`m100/FNCFG.DO`) screen by screen:
+  info, clock set, browse `host:/`, download a file into a Model 100 RAM file,
+  read it back from BASIC.
+
 The earlier BASIC-only proof (`m100/FUJICLK.DO`, `tools/smoke_test.py`) still works.
 
 ## Layout
@@ -25,8 +29,8 @@ The earlier BASIC-only proof (`m100/FUJICLK.DO`, `tools/smoke_test.py`) still wo
 fujinet-nio/   git clone of fujinet-nio (POSIX build, fujibus-pty-debug profile)
 virtualt/      git clone of VirtualT master, with local macOS patches (see patches/)
 patches/       virtualt-macos-serial-threading.patch — the VirtualT fixes, as a diff
-m100/          FUJI.ASM / FUJI.CO (the driver), FTEST.DO (clock test), FUJICLK.DO (BASIC-only test)
-tools/         asm85.py (8085 assembler), vtctl.py (VirtualT socket), co_test.py, big_test.py, smoke_test.py
+m100/          FUJI.ASM / FUJI.CO (the driver), FNCFG.DO (CONFIG app), FTEST.DO, FUJICLK.DO (tests)
+tools/         asm85.py (8085 assembler), vtctl.py (VirtualT socket), co_test.py, big_test.py, cfg_test.py, smoke_test.py
 scripts/       build-nio.sh, build-virtualt.sh, build-m100.sh, start-nio.sh, start-virtualt.sh
 run/           runtime state: nio-pty/fujinet-data/fujinet.yaml (+ host:/ root), logs, PTY symlink
 ```
@@ -59,6 +63,7 @@ scripts/start-virtualt.sh       # terminal 2 — opens the emulator window, sock
 
 python3 tools/co_test.py        # driver: clock round trip + set the M100 clock
 python3 tools/big_test.py       # driver: 400+ byte directory listing
+python3 tools/cfg_test.py       # CONFIG app: every screen, incl. a file download
 ```
 
 `tools/vtctl.py` sends raw commands to VirtualT's socket interface
@@ -124,6 +129,34 @@ small two-pass Intel-syntax assembler that writes `.CO` (6-byte header: start,
 length, entry), a listing and a symbol file. Its output was checked instruction
 by instruction against VirtualT's disassembler (`dis` over the socket).
 
+## The CONFIG app (m100/FNCFG.DO)
+
+A BASIC program in the spirit of FujiNet's CONFIG, built on the driver's `XFER`.
+On the Model 100: `LOAD "FNCFG"` then `RUN` (it `LOADM`s FUJI.CO itself; both
+files must be in RAM). Menu:
+
+| Key | Screen | FujiBus traffic |
+|-----|--------|-----------------|
+| 1 | FujiNet info — firmware version and build profile | FUJI `GET_INFO` (0x70/0x01) |
+| 2 | Set the Model 100 clock | driver `SETCLK` (CLOCK `GET_TIME_FORMAT`) |
+| 3 | File browser — any URI (`host:/`, `tnfs://host/path/`, ...), 6 entries per screen, `N`/`P` pages, `U` parent, digit selects; a directory descends, a file downloads into a RAM `.DO` file (name defaults to the first 6 characters) | FILE `LIST_PAGES` (0xFE/0x07), FILE `READ` (0xFE/0x03) in 1 KB chunks |
+| 4 | Wi-Fi — adapter MAC, join status, `J` to join an SSID | WIFI `GET_ADAPTER_INFO`/`GET_JOIN_STATUS`/`TRY_JOIN` (0xF3) |
+| Q | Back to the Model 100 MENU (closes the port) | driver `CLOSE` |
+
+Downloads convert bare LF to CR LF so text lands as proper Model 100 `.DO`
+files. Protocol details worth knowing when extending it: strings on the wire are
+`u8 version, u16 len, bytes`; the ListPages reply is `ver, flags(bit0 more), u16,
+u32 total, u16 page, u8 pagesize, u8 pagecount, [u8 count, u16 len, entries...]`
+with entries `u8 flags(bit0 dir), u8 namelen, name, u32 size, u32 mtime`; the Read
+reply is `ver, flags(bit0 eof), u16, u32 offset, u16 len, data`. Subroutine 9000
+is the XFER wrapper (`D`=device, `C`=command, `P$`=params → `S`=status, `N`=length;
+a non-zero device status comes back as `S=100+status`).
+
+Model 100 BASIC constraints that shaped it: variable names are significant to two
+characters, `AND`/`OR` operate on 16-bit integers (so byte splitting uses
+`INT(V/256)` arithmetic), `LINE INPUT#` only works inside a program, and a `.DO`
+file name is 6 characters.
+
 ## VirtualT changes (patches/virtualt-macos-serial-threading.patch)
 
 Three fixes were required for VirtualT 1.8 on macOS; none are upstream.
@@ -168,11 +201,10 @@ gone) and `fltk-config --libs` referenced a stale libpng Cellar path, hence the
 
 ## Next steps
 
-1. **FujiNet CONFIG-style app** for the M100 on top of FUJI.CO: hosts, mount,
-   directory browsing (the LIST reply is already decoded in RXBUF), network.
-2. **Convenience entry points** in the driver: a string/URI copier for BASIC, a
-   paged reader so programs can pull files > 1264 bytes in chunks.
-3. **Real hardware** — build the `fujibus-gpio-rs232-uart-*` ESP32 profile and set
+1. **CONFIG app polish**: TNFS/HTTP host bookmarks, binary (`.CO`) downloads via
+   `SAVEM`, upload of RAM files with FILE `WRITE`, faster chunk copying (a driver
+   routine that converts RXBUF to a BASIC string would remove the PEEK loop).
+2. **Real hardware** — build the `fujibus-gpio-rs232-uart-*` ESP32 profile and set
    `channel.uart.baud_rate` to 19200 (the Model 100 ROM's top speed); default is 115200.
    Transfer FUJI.CO to the Model 100 (TPDD or a terminal program), then the same
    `CLEAR/LOADM/CALL` sequence applies. The driver does not depend on VirtualT.
