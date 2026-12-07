@@ -4,3 +4,4 @@
 [submodule "virtualt"]
 	path = virtualt
 	url = https://git.code.sf.net/p/virtualt/code
+	branch = fujim100-macos
