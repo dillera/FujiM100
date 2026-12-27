@@ -6,6 +6,9 @@ through its RS-232 port. Phase 1 is entirely virtual on a Mac — the
 to a POSIX build of `fujinet-nio`. Phase 2 moves the same client code to a real
 Model 100 cabled to the RS-232 FujiNet-NIO ESP32 board.
 
+How it all fits together, and why each piece is the way it is (driver, kernel, loading,
+z88dk builds, fujinet-nio, the bench): [docs/ENGINEERING.md](docs/ENGINEERING.md).
+
 ## Status
 
 **Assembly driver works (2026-12-06).** `m100/FUJI.CO` is an 8085 driver (670 bytes)
