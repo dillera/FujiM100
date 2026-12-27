@@ -6,3 +6,5 @@ m100/*.SYM
 __pycache__/
 *.pyc
 .DS_Store
+# z88dk app builds (scripts/build-co.sh)
+apps/build/

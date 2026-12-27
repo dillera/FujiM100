@@ -1,0 +1,241 @@
+# FujiNet .CO apps on the Model 100 — memory map and boot design
+
+Status (2026-12-27): steps 1-2 built and tested on the emulator: kernel `m100/FNK.ASM`
+(loader + launcher), `FN` (`tools/mkfn.py` -> `m100/FN.DO`), app build `scripts/build-co.sh`,
+tests `tools/fnk_test.py` and `tools/launch_test.py`. Network calls and app keys are next.
+First target: `fujinet-5cardstud`, then other small FujiNet games.
+
+Decisions (2026-12-27):
+
+1. **32 KB machines only.**
+2. **The launcher is assembly inside the kernel.** It is FN's core app, not a BASIC program.
+3. **Stage-0 bootstrap push from fujinet-nio is both** a diagnostics-console command on the
+   device and a `./scripts/fujinet` subcommand. fujinet-nio has no web UI today. If one
+   is added, it calls the same code.
+4. **App keys live in RAM on the Model 100**, in a key store inside the kernel's
+   data area, not in fujinet-nio.
+
+## The idea in one paragraph
+
+A `.CO` in the Model 100's RAM file system costs its size **twice**: once as a file in
+the file area, and again at its load address, where the ROM copies it when you run it.
+Every game on the list is a network game, so it can only run with FujiNet present.
+That means it never has to be a RAM file. The kernel's loader reads the `.CO` from
+TNFS and writes it **directly to its load address**, then jumps to it. The games are
+**overlays**: one runs at a time in a shared *app window*. Only the FujiNet kernel
+(driver, network and file services, loader, launcher, key store) stays resident at a
+fixed address, and every app calls it through a fixed jump table.
+
+## Memory map (32 KB Model 100 / 102)
+
+```
+FFFF ┌──────────────────────────────┐
+     │ ROM work area, LCD mirror    │  F5F0-FFFF  system RAM, never touch
+F5F0 ├──────────────────────────────┤  ◀── MAXRAM (62960)
+     │ RXBUF  decoded reply, 1264 B │  F100-F5EF  (existing)
+F100 ├──────────────────────────────┤
+     │ TXBUF  request, 256 B        │  F000-F0FF  (existing)
+F000 ├──────────────────────────────┤
+     │ FUJI driver  ABI v2          │  EC00-EFFF  (existing: INIT/XFER/SEND/RECV/CLOSE/SETCLK)
+EC00 ├──────────────────────────────┤
+     │ FNK data (768 B)             │  E900-EBFF  vars, URIs, TNFS host, launcher table, keys
+E900 ├──────────────────────────────┤
+     │ FNK code (2.25 KB)           │  E000-E8FF  jump table at E000, launcher UI,
+     │                              │             network/file services, .CO loader
+E000 ├──────────────────────────────┤  ◀── KBASE (57344) = lowest kernel byte
+     │ APP WINDOW (one app at once) │  app ORG = (KBASE - footprint) & FF00
+     │ code + data + bss of the app │  (top-aligned: small apps leave more RAM free)
+ORG  ├──────────────────────────────┤  ◀── HIMEM while an app runs (CLEAR 256,ORG)
+     │ BASIC stack, strings, vars   │
+     │ free                         │
+     │ RAM files (.DO .BA, FN.BA)   │  grow up from 8000
+8000 └──────────────────────────────┘
+0000-7FFF  ROM
+```
+
+Kernel: E000-F5EF = 5,616 bytes. That leaves 8000-DFFF = **24,576 bytes** for RAM
+files, BASIC and the app window together.
+
+### Why these addresses
+
+- **EC00 stays where it is.** `FNCFG.DO` and the tests already `CALL 60416…`. The new
+  code goes *below* the driver, so driver ABI v2 doesn't change.
+- **Code in E000-E8FF** (1.8 KB used): jump table, signature `'F','K',ABI` at E02D
+  (57389), launcher, services. If it grows, KBASE moves down a page.
+- **Data at E900-EBFF**, separate from code, so a reinstall never wipes it. The
+  launcher initialises it once (when the `'FN'` signature is missing). The
+  authoritative addresses are in `m100/FNK.SYM`:
+
+  | Addr | Size | What |
+  |------|------|------|
+  | E900 | 2 | signature `'F','N'` |
+  | E902 | 1 | `FABI` |
+  | E903 | 2 | `FORG` (59651): the launcher's pick, 0 = quit |
+  | E905 | 2 | network handle |
+  | E907 | 4 | `FOFF`: file/network offset (u32) |
+  | E90B | 6 | `.CO` header of the selected app (start, length, entry) |
+  | E912 | 1 | `FERR` (59666): last status |
+  | E913 | 9 | CORUN state, launcher page/count/more, saved SP |
+  | E920 | 128 | `FURI`: selected app's URI (also input scratch) |
+  | E9A0 | 128 | `FCWD`: launcher's current directory |
+  | EA20 | 64 | `FHOST`: launcher base URI, e.g. `tnfs://host/m100/` |
+  | EA60 | 168 | launcher entries (6 x 28) |
+  | EB10 | 240 | app-key store: 3 slots x (creator u16, app, key, len, value[64]) |
+
+- **Apps are top-aligned to KBASE.** Each app is linked with
+  `ORG = (0xE000 - footprint) & 0xFF00`. Their ORGs differ, but every app ends at or
+  just below the kernel. z88dk's `.CO` length includes bss (it runs to `__tail`), so
+  COSEL's end <= KBASE check covers the whole app.
+- **RXBUF stays 1264 B.** A 5cardstud state reply is ~420 B, and the loader reads TNFS
+  in 1 KB chunks plus header. Both fit. (On the PTY bench this needed a fujinet-nio
+  fix: `PtyChannel::write` dropped the rest of a frame on `EAGAIN` once macOS's ~1 KB
+  PTY queue was full.)
+
+### Rough budget for 5cardstud
+
+The shared C is ~1,800 lines. sccz80's 8085 output is bulky (no IX/IY, no relative
+jumps), so expect **10–14 KB** including the M100 screen/input layer. Measure it on
+the first build. At 14 KB the ORG is ≈ A800, which leaves 8000-A7FF (10 KB) for RAM
+files, BASIC and its stack.
+
+## FNK jump table (E000, 57344)
+
+Fixed once published; new calls take the next slot. Apps check the ABI byte at
+E02F (57391) before calling anything newer. Status codes come back in A and `FERR`:
+0 ok, 1-8 driver STAT, 80H+n device status n, 20H short `.CO` header, 21H `.CO` does
+not fit below the kernel, 22H HIMEM above the app's start, 23H file ended early,
+24H nothing selected, 25H URI too long, FFH not implemented.
+
+| Addr | Name | In | Out | Status |
+|------|------|----|-----|--------|
+| E000 | `LAUNCH` | — | `FORG` = chosen app's ORG, 0 = quit (port closed) | built |
+| E003 | `CORUN`  | the app `COSEL` chose | streams it in 1 KB chunks, CALLs its entry, restores SP, closes the port, returns | built |
+| E006 | `COSEL`  | HL→URI (NUL-term) | reads and checks the `.CO` header, `FORG` = start | built |
+| E009 | `NOPEN`  | HL→URL (`N:` prefix stripped), A=method | A=status | next |
+| E00C | `NREAD`  | HL→buf, DE=max (offset kept by FNK) | HL=count, A=status | next |
+| E00F | `NCLOSE` | — | A=status | next |
+| E012 | `FREAD`  | HL→URI, DE→buf, BC=max (≤1024), offset in `FOFF` | HL=count, `FEOF`, `FOFF` advanced | built |
+| E015 | `XFER`   | as EC03 | as EC03 | built (passthrough) |
+| E018 | `KGET`   | HL→{creator,app,key}, DE→buf | A=len, FFH = none | next |
+| E01B | `KPUT`   | HL→{creator,app,key}, DE→value, A=len | A=status | next |
+| E01E | `EXIT`   | — | closes the port, ROM MENU | built |
+| E021-E02A | reserved × 4 | | | |
+
+C side (next): one header, `fnk.h`, with wrappers that call these addresses, plus a
+**fujinet-lib shim** (`network_open/read/close`, `read_appkey/write_appkey` →
+`KGET/KPUT`), so 5cardstud's `src/msx/network.c` and its app-key calls compile
+unchanged.
+
+## Boot chain
+
+```
+ Stage 0  (once)        RUN "COM:98N1ENN" (or the cassette, below) delivers FN
+ Stage 1  FN  (MENU)    SCREEN 0,0 : CLEAR 256,57344 ; kernel missing/old -> reinstall
+ Stage 2  launcher      CALL 57344: host/directory screens, pick a .CO -> FORG
+ Stage 3  FN            CLEAR 256,FORG : CALL 57347 (CORUN streams it in and runs it)
+ Stage 4  app           runs; when main() returns, CORUN returns to FN -> launcher again
+```
+
+### FN — one program, three jobs (`tools/mkfn.py` -> `m100/FN.DO`)
+
+FN is the MENU entry, the launcher's BASIC half, and the kernel installer:
+
+- lines 10-95: the stub. Only BASIC's `CLEAR` moves HIMEM safely; it also moves
+  BASIC's stack and string space below the new HIMEM. Loading an app while BASIC's
+  stack sat under E000 would overwrite the stack the loader runs on. So the asm
+  launcher does the UI and returns the chosen ORG, and two BASIC lines do the `CLEAR`
+  and the `CALL`. The app runs on BASIC's stack, now safely below its ORG.
+- line 20 checks the kernel signature at E02D (`'F','K',ABI`) and the driver at EC00.
+  If either is missing or older than FN's DATA, it reinstalls the kernel. A cold
+  start or a clobbered kernel therefore heals itself on the next run of FN.
+- lines 1000+ and the DATA: the code of FNK.CO and FUJI.CO, 6 bits per character
+  (about 1.33x the binary). The data area is never part of it, so the host and app
+  keys survive a reinstall. The install takes a few minutes in BASIC.
+- **`SAVE` inside a running program ends it** (tested on the emulator), so the
+  installer prints "Kernel installed. Select FN in the MENU." and then does
+  `SAVE "FN"` as its last statement. After that, FN is a MENU entry.
+- if `CLEAR 256,FORG` fails (RAM files in the way), line 90 says so and goes back to
+  the launcher.
+
+### The launcher (asm, in FNK)
+
+- First run asks for the host: `fujinet.diller.org` becomes
+  `tnfs://fujinet.diller.org/m100/`; anything with a `:` is taken as the base URI
+  (`host:/m100/` on the bench). It is kept in the data area; `H` changes it.
+- FILE `LIST_PAGES` with the filter `*.CO`, sorted, directories first, 6 per page:
+  digits run an app or open a directory, `N`/`P` page, `U` up (never above the base),
+  `C` sets the clock (driver SETCLK), `Q`/ESC quits to MENU.
+- On a pick, COSEL validates the header (start >= 8000H, start+len <= KBASE, entry
+  inside the image) before anything is written; CORUN checks start >= HIMEM.
+
+### Stage 0 — getting FN onto a bare machine
+
+**Serial (primary).** The ROM loads and runs ASCII BASIC from RS-232:
+`RUN "COM:98N1ENN"`, then the sender streams `FN.DO` followed by `0x1A`. Senders:
+- emulator bench: `tools/vtctl.py "load …/FN.DO"`, then `LOAD "FN.DO"` + `RUN`
+  (what `tools/launch_test.py` does);
+- fujinet-nio raw bootstrap push (to build): `m100 boot [path]` on the diagnostics
+  console and `./scripts/fujinet m100-boot [path]`, one core routine that pauses
+  SLIP on the channel, writes the file raw plus `0x1A`, then resumes FujiBus;
+- meanwhile, any PC terminal program.
+
+**Cassette (alternative, idea 2026-12-27).** The Model 100 can also `CLOAD` from its
+cassette port, so a WAV played from a phone or laptop into the cassette cable can
+deliver FN with nothing on the serial side. Plan: `tools/mkcas.py` writes FN in the
+Model 100 cassette format as audio. Cassette BASIC is normally tokenized, so it needs a
+tokenizer (e.g. hackerb9/tokenize); loading the ASCII form from `CAS:` may also work.
+The exact cassette bit encoding and whether VirtualT emulates the cassette port still
+have to be checked, so this probably has to be proven on real hardware.
+
+## TNFS layout
+
+```
+tnfs://<host>/m100/
+    FN.LST          optional: FILE|Name|description per line, for the launcher
+    5CSTUD.CO       6+2 file names (the ROM's limit, keep it even though TNFS doesn't care)
+    BATSHP.CO
+    FUJTZE.CO
+    FNBOOT.DO       stage-0 payload; the bootstrap push can read it from here
+```
+
+## Build (per app)
+
+`scripts/build-co.sh NAME src.c ...` -> `apps/build/NAME.CO`. It needs z88dk built
+from source (not in Homebrew; `~/code/z88dk`, `./build.sh -p m100` with
+`C_INCLUDE_PATH`/`LIBRARY_PATH` pointing at Homebrew for gmp).
+
+1. Pass 1 links at 9000H and reads `__tail` from the map: footprint = code + data + bss.
+2. Pass 2 links at `ORG = (0xE000 - footprint) & 0xFF00` and checks `__tail <= E000`.
+3. Pragmas: `CRT_MAX_HEAP_ADDRESS=0xE000` (z88dk's default heap limit F500 is inside
+   the kernel) and `CLIB_EXIT_STACK_SIZE=0`. z88dk's crt lowers SP for the atexit
+   table and never restores it, so `main`'s final `ret` jumped to garbage. CORUN also
+   saves and restores SP around the app as a second guard.
+4. z88dk's `+m100` crt keeps the stack it's entered with (`TAR__register_sp = -1`),
+   returns with `ret` when `main` ends, and the code uses 8085 undocumented opcodes
+   (LDSI, LHLX, SHLX...), which VirtualT runs. Confirm on the real 80C85.
+5. Copy `NAME.CO` to the server's `m100/` directory (tests copy to `host:/m100/`).
+6. Console output: `\n` is a bare line feed on the M100 LCD (no carriage return), so
+   text after it continues in the same column. Use `\r\n`, or position the cursor.
+
+## 5cardstud port surface
+
+Only the platform layer is new. The rest is shared C:
+
+| Piece | M100 |
+|-------|------|
+| `network.c` | MSX version as is, over the fujinet-lib shim |
+| `appkey.c` | `KGET/KPUT` via the shim (player name) |
+| `graphics.c` | 40×8 text LCD (240×64). Cards as 2-char glyphs from the ROM's graphic chars (80H–FFH). 8 seats won't all fit, so show your hand + pot + active player, with a scrolling seat list |
+| `input.c` | ROM keyboard (arrow keys, F-keys for moves) |
+| `sound.c` | ROM `BEEP`/`SOUND` |
+| `util.c` | timers from the ROM's tick or the clock |
+
+## Build order
+
+1. FNK: jump table, `FREAD`, `CORUN`, `EXIT`, then a "hello" `.CO` built with z88dk
+   at a top-aligned ORG and loaded from `host:/m100/` on the bench. This proves the
+   loader and the crt.
+2. FNK launcher UI, `FN.BA`, `FNBOOT.DO` generation (vtctl load on the bench).
+3. `NOPEN/NREAD/NCLOSE`, `KGET/KPUT`, the fujinet-lib shim.
+4. 5cardstud M100 platform layer.
+5. fujinet-nio raw bootstrap push (console + CLI), then real hardware.
