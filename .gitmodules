@@ -14,4 +14,3 @@
 [submodule "fujinet-weather"]
 	path = fujinet-weather
 	url = https://github.com/dillera/fujinet-weather.git
-	branch = main
