@@ -12,6 +12,7 @@ Requires fujinet-nio + VirtualT (scripts/start-*.sh) and
   scripts/build-co.sh NETTST apps/nettest/nettest.c apps/lib/fujinet-shim.c apps/lib/fnk.asm
 """
 import functools
+import json
 import http.server
 import os
 import random
@@ -46,6 +47,8 @@ def main() -> int:
     www = tempfile.mkdtemp(prefix="nettest")
     with open(os.path.join(www, "net.bin"), "wb") as f:
         f.write(data)
+    with open(os.path.join(www, "data.json"), "w") as f:
+        json.dump({"current": {"temperature_2m": 21.5}, "daily": {"time": ["2026-12-27", "2026-12-28"]}}, f)
     srv = serve(www)
 
     os.makedirs(os.path.join(HOST_ROOT, "m100"), exist_ok=True)
@@ -54,10 +57,14 @@ def main() -> int:
 
     b = Bench()
     b.to_basic()
-    b.basic("CLEAR 256,57344")
+    b.basic("CLEAR 256,57088")
     print("driver:", b.load_co(os.path.join(ROOT, "m100", "FUJI.CO")))
     print("kernel:", b.load_co(os.path.join(ROOT, "m100", "FNK.CO")))
     b.write(SYM["FNOPN"], b"\0")
+    nkeys = SYM["NKEYS"] * SYM["KSLOT"]
+    saved_keys = b.read(SYM["FKEYS"], nkeys)   # the user's app keys: put back after
+    for i in range(0, nkeys, 23):
+        b.write(SYM["FKEYS"] + i, bytes(min(23, nkeys - i)))
 
     b.write(SYM["FURI"], b"host:/m100/NETTST.CO\0")
     b.basic(f"CALL {COSEL},0,{SYM['FURI']}")
@@ -82,8 +89,11 @@ def main() -> int:
     assert "key0 0 0" in text, "key must start absent"
     assert "key1 player-m100" in text, "key did not read back"
     assert "key2 0" in text, "key was not deleted"
+    assert "json 21.5 2026-12-28" in text, "JSON query through TranslateConfigure"
     assert "NETTEST DONE" in text and "FERR 0" in text, "app did not finish cleanly"
     assert b.read(SYM["FNOPN"], 1) == b"\0", "session left open"
+    for i in range(0, nkeys, 23):
+        b.write(SYM["FKEYS"] + i, saved_keys[i:i + 23])
     print("PASS")
     return 0
 

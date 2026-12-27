@@ -3,7 +3,7 @@
 ; them; result in HL. BC is saved around each kernel call.
 
     SECTION code_user
-    PUBLIC  _fnk_nopen, _fnk_nread, _fnk_nclose, _fnk_kget, _fnk_kput, _fnk_exit
+    PUBLIC  _fnk_nopen, _fnk_nread, _fnk_nclose, _fnk_kget, _fnk_kput, _fnk_exit, _fnk_xfer
 
 defc NOPEN  = 0xE009
 defc NREAD  = 0xE00C
@@ -11,6 +11,7 @@ defc NCLOSE = 0xE00F
 defc KGET   = 0xE018
 defc KPUT   = 0xE01B
 defc EXIT   = 0xE01E
+defc XFER   = 0xE015
 
 ; uint8_t fnk_nopen(const char *url, uint8_t method)
 _fnk_nopen:
@@ -75,6 +76,19 @@ ret_a:
 
 _fnk_exit:
     jp      EXIT
+
+; void fnk_xfer(uint16_t nparams): send TXBUF (header + nparams), reply in RXBUF
+_fnk_xfer:
+    ld      hl,2
+    add     hl,sp
+    ld      a,(hl)
+    inc     hl
+    ld      h,(hl)
+    ld      l,a
+    push    bc
+    call    XFER
+    pop     bc
+    ret
 
 ; f(p, q): DE = q (last pushed, at SP+4 here), HL = p
 two_args:

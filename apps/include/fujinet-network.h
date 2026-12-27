@@ -38,4 +38,11 @@ FN_ERR network_open(const char *devicespec, uint8_t mode, uint8_t trans);
 int16_t network_read(const char *devicespec, void *buf, uint16_t len);
 FN_ERR network_close(const char *devicespec);
 
+/* JSON, parsed on the device (NetworkDevice TranslateConfigure, JSON Pointer
+ * queries such as "/current/temperature_2m") on the open session. */
+FN_ERR network_json_parse(const char *devicespec);
+/* The value at query into s (NUL-terminated, at most 255 bytes); returns its
+ * length, or a negative FN_ERR. */
+int16_t network_json_query(const char *devicespec, const char *query, char *s);
+
 #endif
