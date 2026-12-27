@@ -257,7 +257,19 @@ Only the platform layer is new. The rest is shared C:
 3. ~~`NOPEN/NREAD/NCLOSE`, `KGET/KPUT`, `fnk.h` + fujinet-lib shim~~: done,
    `tools/net_test.py` (NETTST.CO: 3000-byte HTTP GET in 300-byte reads, a missing file,
    app key absent / written / read back / deleted, no session left open).
-4. **Next:** 5cardstud M100 platform layer.
+4. **In progress:** 5cardstud M100 platform layer, `5cardstud/` submodule (fork
+   dillera/fujinet-5cardstud, branch `m100`, code in `src/m100`), built by
+   `scripts/build-5cs.sh` -> `apps/build/5CSTUD.CO` (~17 KB, ORG 9D00), test
+   `tools/5cs_test.py`. The screen is 48x12 cells of 5x5 pixels drawn on the LCD
+   through the ROM's controller routines (753BH select, 74F6H write), reusing the OSI
+   C1P 48x12 seat tables. Works on the emulator: live table list from
+   5card.carr-designs.com, joins an AI table, plays; the LCD matches the cell buffer
+   pixel for pixel (VirtualT `lcd_dump`, added to the fork). **Open:** VirtualT stops
+   answering its socket (and stops emulating, ~3% CPU) soon after the game starts
+   drawing and using the network together; it did not happen while the LCD writes
+   were not reaching the emulator. Needs a stack sample of the hung process.
+   RAM: with FN.BA (~6 KB, mostly installer DATA) about 18 KB is free, the app needs
+   17.2 KB; dropping the DATA after install would help.
 5. fujinet-nio raw bootstrap push (console + CLI), cassette WAV, then real hardware.
 
 ### Step 3 notes (NetworkDevice 0xFD, fujinet-nio docs/network_device_protocol.md)

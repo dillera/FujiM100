@@ -5,3 +5,6 @@
 	path = virtualt
 	url = https://github.com/dillera/VirtualT2000.git
 	branch = fujim100-macos
+[submodule "5cardstud"]
+	path = 5cardstud
+	url = https://github.com/dillera/fujinet-5cardstud.git
