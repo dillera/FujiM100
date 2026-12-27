@@ -52,11 +52,11 @@ def main() -> int:
     t0 = time.time()
     while time.time() - t0 < 120 and b.read(sym("_iss_x"), 1)[0] == 255:
         time.sleep(2)
-    api = json.load(urllib.request.urlopen("http://api.open-notify.org/iss-now.json", timeout=10))
+    api = json.load(urllib.request.urlopen("https://api.wheretheiss.at/v1/satellites/25544", timeout=10))
     x, y = b.read(sym("_iss_x"), 1)[0], b.read(sym("_iss_y"), 1)[0]
     assert x != 255, "no fix after 120 s"
     lat, lon = s32(b.read(sym("_lat"), 4)) / 100, s32(b.read(sym("_lon"), 4)) / 100
-    alat, alon = float(api["iss_position"]["latitude"]), float(api["iss_position"]["longitude"])
+    alat, alon = float(api["latitude"]), float(api["longitude"])
     print(f"fix after {time.time() - t0:.0f} s: M100 {lat:.2f},{lon:.2f} -> ({x},{y});"
           f" API now {alat:.2f},{alon:.2f}")
     assert abs(lat - alat) < 3 and (abs(lon - alon) < 4 or abs(abs(lon - alon) - 360) < 4)
