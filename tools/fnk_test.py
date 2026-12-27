@@ -77,6 +77,9 @@ def main() -> int:
     b.basic("CLS")
     b.write(FERR, b"\x77")
     b.type(f"CLEAR 256,{org}:CALL {CORUN}:PRINT \"FERR\";PEEK({FERR})")
+    if APP == "HELLO":                    # HELLO waits for a key before returning
+        b.wait_text("Press a key", 90)
+        b.type("")
     screen = b.wait_re(r"FERR \d+ *$", timeout=90)
     b.dump(screen)
     assert any(EXPECT in l for l in screen), f"{APP} did not run"

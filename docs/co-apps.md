@@ -1,8 +1,10 @@
 # FujiNet .CO apps on the Model 100 — memory map and boot design
 
-Status (2026-12-27): steps 1-2 built and tested on the emulator: kernel `m100/FNK.ASM`
-(loader + launcher), `FN` (`tools/mkfn.py` -> `m100/FN.DO`), app build `scripts/build-co.sh`,
-tests `tools/fnk_test.py` and `tools/launch_test.py`. Network calls and app keys are next.
+Status (2026-12-27): steps 1-3 built and tested on the emulator: kernel `m100/FNK.ASM`
+(loader, launcher, network calls, app keys; ABI 2), `FN` (`tools/mkfn.py` -> `m100/FN.DO`),
+app build `scripts/build-co.sh`, C interface `apps/include/fnk.h` + fujinet-lib shim,
+tests `tools/fnk_test.py`, `tools/launch_test.py` and `tools/net_test.py`. The 5cardstud
+platform layer is next.
 First target: `fujinet-5cardstud`, then other small FujiNet games.
 
 Decisions (2026-12-27):
@@ -60,8 +62,10 @@ files, BASIC and the app window together.
 
 - **EC00 stays where it is.** `FNCFG.DO` and the tests already `CALL 60416…`. The new
   code goes *below* the driver, so driver ABI v2 doesn't change.
-- **Code in E000-E8FF** (1.8 KB used): jump table, signature `'F','K',ABI` at E02D
-  (57389), launcher, services. If it grows, KBASE moves down a page.
+- **Code in E000-E8FF** (2,295 bytes used, E000-E8F6: **9 bytes left**): jump table,
+  signature `'F','K',ABI` at E02D (57389), launcher, services. The next addition moves
+  KBASE down a page (DFxx -> apps lose 256 bytes; FN, build-co.sh and the COSEL check
+  follow KBASE).
 - **Data at E900-EBFF**, separate from code, so a reinstall never wipes it. The
   launcher initialises it once (when the `'FN'` signature is missing). The
   authoritative addresses are in `m100/FNK.SYM`:
@@ -75,7 +79,10 @@ files, BASIC and the app window together.
   | E907 | 4 | `FOFF`: file/network offset (u32) |
   | E90B | 6 | `.CO` header of the selected app (start, length, entry) |
   | E912 | 1 | `FERR` (59666): last status |
+  | E911 | 1 | `FEOF` (59665): last FREAD/NREAD hit the end |
   | E913 | 9 | CORUN state, launcher page/count/more, saved SP |
+  | E91C | 1 | `FNOPN`: 1 while a network session is open |
+  | E91D | 2 | `FTRY`: NREAD NotReady retries left |
   | E920 | 128 | `FURI`: selected app's URI (also input scratch) |
   | E9A0 | 128 | `FCWD`: launcher's current directory |
   | EA20 | 64 | `FHOST`: launcher base URI, e.g. `tnfs://host/m100/` |
@@ -104,27 +111,36 @@ Fixed once published; new calls take the next slot. Apps check the ABI byte at
 E02F (57391) before calling anything newer. Status codes come back in A and `FERR`:
 0 ok, 1-8 driver STAT, 80H+n device status n, 20H short `.CO` header, 21H `.CO` does
 not fit below the kernel, 22H HIMEM above the app's start, 23H file ended early,
-24H nothing selected, 25H URI too long, FFH not implemented.
+24H nothing selected, 25H URI too long (NOPEN: over 200), 26H open not accepted,
+27H no network session open, 28H read reply out of step (offset echo or length),
+29H app-key store full, 2AH app-key value over 64 bytes, FFH not implemented.
 
 | Addr | Name | In | Out | Status |
 |------|------|----|-----|--------|
 | E000 | `LAUNCH` | — | `FORG` = chosen app's ORG, 0 = quit (port closed) | built |
 | E003 | `CORUN`  | the app `COSEL` chose | streams it in 1 KB chunks, CALLs its entry, restores SP, closes the port, returns | built |
 | E006 | `COSEL`  | HL→URI (NUL-term) | reads and checks the `.CO` header, `FORG` = start | built |
-| E009 | `NOPEN`  | HL→URL (`N:` prefix stripped), A=method | A=status | next |
-| E00C | `NREAD`  | HL→buf, DE=max (offset kept by FNK) | HL=count, A=status | next |
-| E00F | `NCLOSE` | — | A=status | next |
+| E009 | `NOPEN`  | HL→URL (`N:`/`Nn:` prefix skipped), A=method (1 GET … 5 HEAD) | A=status; closes an open session first | built |
+| E00C | `NREAD`  | HL→buf, DE=max (capped at 1024; offset kept in `FOFF`) | HL=count, `FEOF`, A=status; retries NotReady up to 2000 times | built |
+| E00F | `NCLOSE` | — | A=status (no-op without a session) | built |
 | E012 | `FREAD`  | HL→URI, DE→buf, BC=max (≤1024), offset in `FOFF` | HL=count, `FEOF`, `FOFF` advanced | built |
 | E015 | `XFER`   | as EC03 | as EC03 | built (passthrough) |
-| E018 | `KGET`   | HL→{creator,app,key}, DE→buf | A=len, FFH = none | next |
-| E01B | `KPUT`   | HL→{creator,app,key}, DE→value, A=len | A=status | next |
-| E01E | `EXIT`   | — | closes the port, ROM MENU | built |
+| E018 | `KGET`   | HL→{creator u16,app,key}, DE→buf (64) | A=len, FFH = none | built |
+| E01B | `KPUT`   | HL→{creator,app,key}, DE→value, A=len (0 deletes) | A=status | built |
+| E01E | `EXIT`   | — | closes the session and the port, ROM MENU | built |
+
+CORUN and EXIT close a session the app left open.
 | E021-E02A | reserved × 4 | | | |
 
-C side (next): one header, `fnk.h`, with wrappers that call these addresses, plus a
-**fujinet-lib shim** (`network_open/read/close`, `read_appkey/write_appkey` →
-`KGET/KPUT`), so 5cardstud's `src/msx/network.c` and its app-key calls compile
-unchanged.
+C side: `apps/include/fnk.h` declares `fnk_nopen/nread/nclose/kget/kput/exit` (asm
+stubs in `apps/lib/fnk.asm`, sccz80 smallc convention) and the status bytes
+`FNK_FERR`/`FNK_FEOF`/`FNK_ABI`. The **fujinet-lib shim** (`apps/lib/fujinet-shim.c` with
+`apps/include/fujinet-{platform,network,fuji,err}.h`) provides `network_init/open/read/close`,
+`fn_network_error`, `fuji_set_appkey_details` and `fuji_read_appkey/fuji_write_appkey`,
+which is everything 5cardstud's shared `network.c` and `appkey.c` call. `network_read`
+blocks until `len` bytes or end of data, like fujinet-lib's. The shim is single-session:
+the devicespec of read/close is ignored. Not yet: `network_write`, `network_status`,
+POST/PUT bodies, HTTP status (Info).
 
 ## Boot chain
 
@@ -215,7 +231,10 @@ from source (not in Homebrew; `~/code/z88dk`, `./build.sh -p m100` with
    (LDSI, LHLX, SHLX...), which VirtualT runs. Confirm on the real 80C85.
 5. Copy `NAME.CO` to the server's `m100/` directory (tests copy to `host:/m100/`).
 6. Console output: `\n` is a bare line feed on the M100 LCD (no carriage return), so
-   text after it continues in the same column. Use `\r\n`, or position the cursor.
+   text after it continues in the same column. `\r` is the newline: z88dk's
+   `fputc_cons` prints CR LF for it, so `\r\n` leaves a blank line.
+7. Network apps add `apps/lib/fujinet-shim.c apps/lib/fnk.asm` to the sources, e.g.
+   `scripts/build-co.sh NETTST apps/nettest/nettest.c apps/lib/fujinet-shim.c apps/lib/fnk.asm`.
 
 ## 5cardstud port surface
 
@@ -235,12 +254,18 @@ Only the platform layer is new. The rest is shared C:
 1. ~~FNK loader + z88dk HELLO.CO from `host:/m100/`~~: done, `tools/fnk_test.py`.
 2. ~~Launcher, FN stub/installer~~: done, `tools/launch_test.py` (install from a wiped
    kernel, browse, run HELLO, return, quit).
-3. **Next:** `NOPEN/NREAD/NCLOSE`, `KGET/KPUT`, `apps/include/fnk.h` + fujinet-lib shim,
-   and a test app that does an HTTP GET and saves/reads an app key.
-4. 5cardstud M100 platform layer.
+3. ~~`NOPEN/NREAD/NCLOSE`, `KGET/KPUT`, `fnk.h` + fujinet-lib shim~~: done,
+   `tools/net_test.py` (NETTST.CO: 3000-byte HTTP GET in 300-byte reads, a missing file,
+   app key absent / written / read back / deleted, no session left open).
+4. **Next:** 5cardstud M100 platform layer.
 5. fujinet-nio raw bootstrap push (console + CLI), cassette WAV, then real hardware.
 
 ### Step 3 notes (NetworkDevice 0xFD, fujinet-nio docs/network_device_protocol.md)
+
+Learned while testing: fujinet-nio returns the HTTP body whatever the status, so a 404
+reads as the server's error page (460 bytes from `python3 -m http.server`), not as an
+error. Telling them apart needs the Info command (0x03, HTTP status), not in FNK yet.
+`tools/net_test.py` serves its own files on 127.0.0.1:8099.
 
 Requests go in TXBUF the same way as FILE ones (dev, cmd, descr 0 at +5, params
 from +6; XFER via EC03). Reply payload starts at RXBUF+7; device status at RXBUF+6.

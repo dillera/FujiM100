@@ -13,25 +13,36 @@
 ;                       close the port and return when the app returns
 ;   E006 57350 COSEL    HL -> NUL-terminated URI: read + check the .CO header,
 ;                       FORG = load address. A / FERR = status
-;   E009 57353 NOPEN    (not yet)
-;   E00C 57356 NREAD    (not yet)
-;   E00F 57359 NCLOSE   (not yet)
+;   E009 57353 NOPEN    HL -> NUL-terminated URL (a leading "N:" / "Nn:" is
+;                       skipped), A = method (1 GET 2 POST 3 PUT 4 DELETE
+;                       5 HEAD). One session at a time; an open one is closed
+;                       first. A / FERR = status
+;   E00C 57356 NREAD    HL -> buffer, DE = max (capped at 1024). One Read at
+;                       the session offset (kept in FOFF), retried while the
+;                       device answers NotReady -> HL = bytes read, FEOF.
+;                       A / FERR = status
+;   E00F 57359 NCLOSE   close the session (no-op if none). A / FERR = status
 ;   E012 57362 FREAD    HL -> URI, DE -> buffer, BC = max (<= 1024), offset in
 ;                       FOFF -> HL = bytes read, FEOF, FOFF advanced. A / FERR
 ;   E015 57365 XFER     the driver's XFER (EC03H)
-;   E018 57368 KGET     (not yet)
-;   E01B 57371 KPUT     (not yet)
+;   E018 57368 KGET     HL -> key id {creator u16, app, key}, DE -> buffer
+;                       (64 bytes) -> A = value length, 0FFH = no such key
+;   E01B 57371 KPUT     HL -> key id, DE -> value, A = length (0-64; 0
+;                       deletes the key). A / FERR = status
 ;   E01E 57374 EXIT     close the port, go to the ROM MENU
 ;
 ; Status codes (A and FERR): 0 ok, 1-8 driver STAT, 80H+n device status n,
 ;   20H short .CO header, 21H .CO does not fit below the kernel,
 ;   22H HIMEM above the app's start (CLEAR first), 23H file ended early,
-;   24H nothing selected, 25H URI too long, 0FFH not implemented.
+;   24H nothing selected, 25H URI too long, 26H open not accepted,
+;   27H no network session open, 28H read reply out of step (offset or
+;   length), 29H app key store full, 2AH app key value over 64 bytes,
+;   0FFH not implemented.
 
         ORG  0E000H
 
 KBASE   EQU  0E000H
-ABIVER  EQU  1
+ABIVER  EQU  2                ; 2: NOPEN/NREAD/NCLOSE, KGET/KPUT
 
 ; ---- FUJI driver ABI v2 (m100/FUJI.ASM)
 DINIT   EQU  0EC00H
@@ -53,6 +64,11 @@ KYREAD  EQU  12CBH            ; wait for a key -> A
 MENU    EQU  5797H            ; ROM main menu
 
 FILEDEV EQU  0FEH             ; FujiBus FILE device
+NETDEV  EQU  0FDH             ; FujiBus NetworkDevice
+NTRIES  EQU  2000             ; NREAD retries while the device says NotReady
+NKEYS   EQU  3                ; app-key slots
+KSLOT   EQU  69               ;   creator2 app1 key1 len1 value64
+KVMAX   EQU  64
 FREADC  EQU  03H              ;   READ
 FLISTC  EQU  07H              ;   LIST_PAGES
 CHUNK   EQU  1024             ; FILE READ size; reply fits RXBUF (1264)
@@ -64,13 +80,13 @@ SLOT    EQU  28               ; FTAB slot: flags, size16, name[25]
         JMP  LAUNCH           ; E000
         JMP  CORUN            ; E003
         JMP  COSEL            ; E006
-        JMP  NOTIMP           ; E009 NOPEN
-        JMP  NOTIMP           ; E00C NREAD
-        JMP  NOTIMP           ; E00F NCLOSE
+        JMP  NOPEN            ; E009
+        JMP  NREAD            ; E00C
+        JMP  NCLOSE           ; E00F
         JMP  FREAD            ; E012
         JMP  DXFER            ; E015
-        JMP  NOTIMP           ; E018 KGET
-        JMP  NOTIMP           ; E01B KPUT
+        JMP  KGET             ; E018
+        JMP  KPUT             ; E01B
         JMP  EXIT             ; E01E
         JMP  NOTIMP           ; E021 reserved
         JMP  NOTIMP           ; E024
@@ -83,7 +99,8 @@ NOTIMP: MVI  A,0FFH
         JMP  SETERR
 
 ; ---------------------------------------------------------------- EXIT
-EXIT:   CALL DCLOSE
+EXIT:   CALL NCLOSE
+        CALL DCLOSE
         JMP  MENU
 
 ; ================================================================ LAUNCH
@@ -711,6 +728,7 @@ CRGO:   CALL CLS
         CALL CALLHL           ; run the app; z88dk's crt returns here
         LHLD FSP
         SPHL
+        CALL NCLOSE           ; the app may have left a session open
         CALL DCLOSE
         XRA  A
         JMP  SETERR
@@ -753,17 +771,7 @@ FR3:    MOV  A,M
         LXI  H,RXBUF+17
         CALL MOVE             ; BC bytes HL -> DE
         POP  B                ; count
-        LHLD FOFF             ; FOFF += count (32-bit)
-        DAD  B
-        SHLD FOFF
-        JNC  FR5
-        LHLD FOFF+2
-        INX  H
-        SHLD FOFF+2
-FR5:    MOV  H,B
-        MOV  L,C
-        XRA  A
-        JMP  SETERR
+        JMP  ADDOFF
 FRE2:   POP  B
         POP  D
         RET
@@ -795,15 +803,17 @@ UH2:    MVI  A,1
         RET
 
 ; ---------------------------------------------------------------- FXFER
-; Send a FILE request: B = command, DE = end of the parameters.
+; Send a FILE request (NXFER: a NetworkDevice one, XFERC: C = device):
+; B = command, DE = end of the parameters.
 ; Z on success; else A = status (driver 1-8 or 80H + device status), FERR set.
-FXFER:  MOV  A,E
+FXFER:  MVI  C,FILEDEV
+XFERC:  MOV  A,E
         SUI  LOW(TXBUF+6)
         MOV  L,A
         MOV  A,D
         SBI  HIGH(TXBUF+6)
         MOV  H,A
-        MVI  A,FILEDEV
+        MOV  A,C
         STA  TXBUF
         MOV  A,B
         STA  TXBUF+1
@@ -818,6 +828,300 @@ FXFER:  MOV  A,E
         RZ
         ORI  80H
         JMP  SETERR
+
+
+; ================================================================ network
+; NetworkDevice (0FDH) sessions, fujinet-nio docs/network_device_protocol.md.
+; One session at a time: handle in FNHND, read offset in FOFF.
+
+NOPEN:  PUSH PSW
+        PUSH H
+        CALL DINIT
+        CALL NCLOSE           ; close a stale session first
+        POP  H
+        CALL SKIPN
+        POP  PSW
+        STA  TXBUF+7          ; method
+        MVI  A,1
+        STA  TXBUF+6          ; version
+        MVI  A,2              ; follow redirects
+        STA  TXBUF+8
+        LXI  D,TXBUF+11
+        MVI  C,0
+NO1:    MOV  A,M
+        ORA  A
+        JZ   NO2
+        STAX D
+        INX  H
+        INX  D
+        INR  C
+        MOV  A,C
+        CPI  201
+        JC   NO1
+        MVI  A,25H
+        JMP  SETERR
+NO2:    MOV  A,C              ; u16 urlLen
+        STA  TXBUF+9
+        XRA  A
+        STA  TXBUF+10
+        MVI  B,8              ; headerCount, bodyLenHint, respHeaderCount = 0
+NO3:    STAX D
+        INX  D
+        DCR  B
+        JNZ  NO3
+        MVI  B,01H
+        CALL NXFER
+        RNZ
+        LDA  RXBUF+8          ; flags: bit0 = accepted
+        ANI  1
+        MVI  A,26H
+        JZ   SETERR
+        LHLD RXBUF+11
+        SHLD FNHND
+        MVI  A,1
+        STA  FNOPN
+        XRA  A
+        STA  FEOF
+        CALL ZOFF
+        JMP  SETERR
+
+; SKIPN: HL -> URL; skip a leading "N:" or "Nn:" (fujinet-lib devicespecs).
+SKIPN:  MOV  A,M
+        ANI  0DFH
+        CPI  'N'
+        RNZ
+        PUSH H
+        INX  H
+        MOV  A,M
+        CPI  ':'
+        JZ   SK2
+        SUI  '0'
+        CPI  10
+        JNC  SK1
+        INX  H
+        MOV  A,M
+        CPI  ':'
+        JZ   SK2
+SK1:    POP  H
+        RET
+SK2:    INX  H
+        POP  D                ; drop the saved start
+        RET
+
+NREAD:  PUSH H                ; buffer
+        LXI  H,CHUNK
+        CALL CMPHD            ; CHUNK - max: CY if max > CHUNK
+        JNC  NR0
+        XCHG                  ; DE = CHUNK
+NR0:    PUSH D                ; max
+        LXI  H,NTRIES
+        SHLD FTRY
+NR1:    CALL NHDR             ; DE -> TXBUF+9
+        JNZ  NRE
+        LXI  H,FOFF           ; u32 offset
+        MVI  C,4
+NR2:    MOV  A,M
+        STAX D
+        INX  H
+        INX  D
+        DCR  C
+        JNZ  NR2
+        POP  H                ; u16 maxBytes
+        PUSH H
+        MOV  A,L
+        STAX D
+        INX  D
+        MOV  A,H
+        STAX D
+        INX  D
+        MVI  B,02H
+        CALL NXFER
+        JZ   NR3
+        CPI  84H              ; NotReady: the response is still on its way
+        JNZ  NRE
+        LHLD FTRY
+        DCX  H
+        SHLD FTRY
+        MOV  A,H
+        ORA  L
+        JNZ  NR1
+        MVI  A,84H
+        JMP  NRE
+NR3:    LDA  RXBUF+8          ; flags: bit0 = eof
+        ANI  1
+        STA  FEOF
+        LXI  H,RXBUF+13       ; offsetEcho must be FOFF
+        LXI  D,FOFF
+        MVI  C,4
+NR4:    LDAX D
+        CMP  M
+        JNZ  NROOS
+        INX  H
+        INX  D
+        DCR  C
+        JNZ  NR4
+        LHLD RXBUF+17         ; dataLen <= max
+        XCHG
+        POP  H
+        PUSH H
+        CALL CMPHD            ; max - dataLen
+        JC   NROOS
+        POP  H                ; drop max
+        POP  H                ; buffer
+        PUSH D                ; count
+        XCHG                  ; DE = buffer
+        POP  B
+        PUSH B
+        LXI  H,RXBUF+19
+        CALL MOVE
+        POP  B
+        JMP  ADDOFF
+NROOS:  MVI  A,28H
+NRE:    POP  B
+        POP  H
+        LXI  H,0
+        JMP  SETERR
+
+NCLOSE: CALL NHDR
+        JNZ  NC1              ; no session: nothing to do
+        XRA  A
+        STA  FNOPN
+        MVI  B,04H
+        JMP  NXFER
+NC1:    XRA  A
+        JMP  SETERR
+
+; NHDR: version 1 + u16 handle at TXBUF+6, DE -> TXBUF+9. Z if a session is
+; open, else A = 27H, NZ.
+NHDR:   LDA  FNOPN
+        ORA  A
+        MVI  A,27H
+        JZ   SETERR
+        MVI  A,1
+        STA  TXBUF+6
+        LHLD FNHND
+        SHLD TXBUF+7
+        LXI  D,TXBUF+9
+        XRA  A
+        RET
+
+NXFER:  MVI  C,NETDEV
+        JMP  XFERC
+
+; ADDOFF: FOFF += BC (32-bit); HL = BC, A = 0, Z.
+ADDOFF: LHLD FOFF
+        DAD  B
+        SHLD FOFF
+        JNC  AO1
+        LHLD FOFF+2
+        INX  H
+        SHLD FOFF+2
+AO1:    MOV  H,B
+        MOV  L,C
+        XRA  A
+        JMP  SETERR
+
+; ================================================================ app keys
+; FKEYS: NKEYS slots of creator u16, app, key, len, value[64]; len 0 = free.
+KGET:   PUSH D
+        XCHG
+        CALL KMATCH
+        POP  D
+        MVI  A,0FFH
+        RNZ
+        LXI  B,4
+        DAD  B
+        MOV  A,M              ; len
+        INX  H
+        MOV  C,A
+        MVI  B,0
+        PUSH PSW
+        CALL MOVE
+        POP  PSW
+        RET
+
+KPUT:   CPI  KVMAX+1
+        JC   KP1
+        MVI  A,2AH
+        JMP  SETERR
+KP1:    PUSH PSW              ; len
+        PUSH D                ; value
+        PUSH H                ; id
+        XCHG
+        CALL KMATCH
+        JZ   KP2
+        CALL KFREE
+        JNZ  KPFULL
+KP2:    POP  D                ; id
+        XCHG                  ; HL = id, DE = slot
+        LXI  B,4
+        CALL MOVE             ; DE -> slot len
+        POP  H                ; value
+        POP  PSW
+        STAX D
+        INX  D
+        MOV  C,A
+        MVI  B,0
+        CALL MOVE
+        XRA  A
+        JMP  SETERR
+KPFULL: POP  H
+        POP  D
+        POP  PSW
+        ORA  A                ; deleting a key that isn't there is fine
+        JZ   SETERR
+        MVI  A,29H
+        JMP  SETERR
+
+; KMATCH: DE -> 4-byte id. Z and HL -> slot if a used slot matches.
+; Preserves DE.
+KMATCH: LXI  H,FKEYS
+        MVI  B,NKEYS
+KM1:    PUSH H
+        PUSH D
+        MVI  C,4
+KM2:    LDAX D
+        CMP  M
+        JNZ  KM3
+        INX  H
+        INX  D
+        DCR  C
+        JNZ  KM2
+        MOV  A,M              ; len: a free slot never matches
+        ORA  A
+        JZ   KM3
+        POP  D
+        POP  H
+        XRA  A
+        RET
+KM3:    POP  D
+        POP  H
+        PUSH D
+        LXI  D,KSLOT
+        DAD  D
+        POP  D
+        DCR  B
+        JNZ  KM1
+        INR  B                ; NZ
+        RET
+
+; KFREE: HL -> first free slot, Z; NZ if none.
+KFREE:  LXI  H,FKEYS+4
+        LXI  D,KSLOT
+        MVI  B,NKEYS
+KF1:    MOV  A,M
+        ORA  A
+        JZ   KF2
+        DAD  D
+        DCR  B
+        JNZ  KF1
+        INR  B
+        RET
+KF2:    DCX  H
+        DCX  H
+        DCX  H
+        DCX  H
+        RET
 
 ; ================================================================ helpers
 ; SETERR: FERR = A, return with flags of A (Z only if A = 0).
@@ -977,14 +1281,14 @@ DV2:    DCR  B
 ; ---- strings
 MTITLE: DB   "FujiNet ",0
 MLOAD:  DB   "Loading ",0
-MLIST:  DB   "Reading directory...",0
-MHOST:  DB   "FujiNet apps: TNFS host (or URI)",0
+MLIST:  DB   "Reading...",0
+MHOST:  DB   "FujiNet TNFS host (or URI)",0
 MNOW:   DB   13,10,"Enter = ",0
 MTNFS:  DB   "tnfs://",0
 MM100:  DB   "/m100/",0
 MNONE:  DB   "(no apps here)",0
 MKEYS:  DB   "N)ext P)rev U)p H)ost C)lock Q)uit",0
-MCLK:   DB   "Setting clock...",0
+MCLK:   DB   "Clock...",0
 MERR:   DB   "Error ",0
 MANY:   DB   " - any key",0
 
@@ -1011,6 +1315,8 @@ FPAGE:  DS   1                ; E917 launcher page
 FCNT:   DS   1                ; E918 entries on screen
 FMORE:  DS   1                ; E919 more pages after this one
 FSP:    DS   2                ; E91A SP saved by CORUN while the app runs
+FNOPN:  DS   1                ; E91C 1 while a network session is open
+FTRY:   DS   2                ; E91D NREAD NotReady retries left
         ORG  0E920H
 FURI:   DS   128              ; E920 selected .CO URI (also input scratch)
 FCWD:   DS   128              ; E9A0 launcher's current directory URI
