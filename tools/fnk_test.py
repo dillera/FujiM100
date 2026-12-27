@@ -47,7 +47,7 @@ def main() -> int:
 
     b = Bench()
     b.to_basic()
-    b.basic("CLEAR 256,57344")
+    b.basic("CLEAR 256,57088")
     print("driver:", b.load_co(os.path.join(ROOT, "m100", "FUJI.CO")))
     print("kernel:", b.load_co(os.path.join(ROOT, "m100", "FNK.CO")))
 
@@ -63,7 +63,7 @@ def main() -> int:
 
     err, org = select(f"host:/m100/{APP}.CO")
     print(f"{APP}.CO: FERR={err:02X} FORG={org:04X}")
-    assert err == 0 and 0x8000 <= org < 0xE000, "COSEL failed"
+    assert err == 0 and 0x8000 <= org < 0xDF00, "COSEL failed"
     hdr = b.read(FHDR, 6)
     start, length, entry = (int.from_bytes(hdr[i:i + 2], "little") for i in (0, 2, 4))
     print(f"  header: start {start:04X} len {length} entry {entry:04X} end {start + length:04X}")

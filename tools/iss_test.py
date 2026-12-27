@@ -39,7 +39,7 @@ def main() -> int:
     b.cmd("reset")
     time.sleep(4)
     b.to_basic()
-    b.basic("CLEAR 256,57344")
+    b.basic("CLEAR 256,57088")
     b.load_co(os.path.join(ROOT, "m100", "FUJI.CO"))
     b.load_co(os.path.join(ROOT, "m100", "FNK.CO"))
     b.write(SYM["FURI"], b"host:/m100/ISSTRK.CO\0")

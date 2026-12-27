@@ -42,10 +42,10 @@ figcaption{color:var(--soft);font-size:14px;margin-top:10px;max-width:80ch}
 
 <section>
 <h2>Memory: one app at a time, top-aligned under the kernel</h2>
-<p>32 KB machine, with 5 Card Stud (17 KB) loaded. The kernel and driver sit above HIMEM, where BASIC never reaches; the app window grows down from E000 so a smaller app leaves more room for files.</p>
+<p>32 KB machine, with 5 Card Stud (17 KB) loaded. The kernel and driver sit above HIMEM, where BASIC never reaches; the app window grows down from KBASE (DF00) so a smaller app leaves more room for files.</p>
 <div class="cols">
 <figure>
-<svg viewBox="0 0 420 720" role="img" aria-label="Memory map of the Model 100's 32 KB of RAM, 8000 to FFFF, to scale: RAM files and BASIC at the bottom, the app window from 9D00 to DFFF, the FujiNet kernel and driver from E000 to F5EF, system RAM above." font-family="IBM Plex Mono, monospace" font-size="13">
+<svg viewBox="0 0 420 720" role="img" aria-label="Memory map of the Model 100's 32 KB of RAM, 8000 to FFFF, to scale: RAM files and BASIC at the bottom, the app window from 9A00 to DEFF, the FujiNet kernel and driver from DF00 to F5EF, system RAM above." font-family="IBM Plex Mono, monospace" font-size="13">
 <g fill="none" stroke="currentColor" stroke-width="1.5">
 <!-- scale: 20px per KB, FFFF at y=40, 8000 at y=680 -->
 <rect x="90" y="40" width="200" height="640"/>
@@ -57,18 +57,18 @@ figcaption{color:var(--soft);font-size:14px;margin-top:10px;max-width:80ch}
 <g fill="currentColor">
 <text x="80" y="45" text-anchor="end">FFFF</text>
 <text x="80" y="94" text-anchor="end">F5F0</text>
-<text x="80" y="204" text-anchor="end">E000</text>
-<text x="80" y="539" text-anchor="end">9D00</text>
+<text x="80" y="204" text-anchor="end">DF00</text>
+<text x="80" y="539" text-anchor="end">9A00</text>
 <text x="80" y="684" text-anchor="end">8000</text>
 <text x="190" y="66" text-anchor="middle">ROM work area, LCD</text>
 <text x="190" y="380" text-anchor="middle" fill="#fff" font-size="15" font-weight="600">APP WINDOW</text>
 <text x="190" y="400" text-anchor="middle" fill="#fff">5CSTUD.CO code+data+bss</text>
-<text x="190" y="418" text-anchor="middle" fill="#fff">17.1 KB, streamed in</text>
+<text x="190" y="418" text-anchor="middle" fill="#fff">17.2 KB, streamed in</text>
 <text x="190" y="585" text-anchor="middle">BASIC stack, strings</text>
 <text x="190" y="603" text-anchor="middle">RAM files (FN.BA …)</text>
 <text x="190" y="621" text-anchor="middle">grow up from 8000</text>
 <text x="190" y="140" text-anchor="middle" fill="#fff" font-weight="600">FUJINET KERNEL</text>
-<text x="190" y="158" text-anchor="middle" fill="#fff">5.5 KB resident</text>
+<text x="190" y="158" text-anchor="middle" fill="#fff">5.7 KB resident</text>
 </g>
 <g stroke="currentColor" stroke-width="1.5" fill="none">
 <line x1="290" y1="200" x2="330" y2="200"/>
@@ -107,7 +107,7 @@ figcaption{color:var(--soft);font-size:14px;margin-top:10px;max-width:80ch}
 <text x="190" y="208" text-anchor="middle">FUJI driver</text>
 <text x="190" y="226" text-anchor="middle" font-size="12">SLIP + FujiBus, 19200 baud</text>
 <text x="190" y="287" text-anchor="middle" fill="#fff">FNK data</text>
-<text x="190" y="305" text-anchor="middle" fill="#fff" font-size="12">host URI, dir, 3 app keys</text>
+<text x="190" y="305" text-anchor="middle" fill="#fff" font-size="12">host URI, launcher table, 7 app keys</text>
 <text x="190" y="390" text-anchor="middle" fill="#fff" font-weight="600">FNK code</text>
 <text x="190" y="410" text-anchor="middle" fill="#fff" font-size="12">launcher · COSEL · CORUN</text>
 <text x="190" y="428" text-anchor="middle" fill="#fff" font-size="12">FREAD · NOPEN/NREAD</text>
@@ -163,7 +163,7 @@ figcaption{color:var(--soft);font-size:14px;margin-top:10px;max-width:80ch}
 </g>
 <g fill="currentColor" font-size="13">
 <text x="20" y="172" font-weight="600">1  LAUNCH</text><text x="20" y="190" fill="var(--soft)">you press a digit</text>
-<text x="20" y="268" font-weight="600">2  COSEL</text><text x="20" y="286" fill="var(--soft)">checks 8000 ≤ start, end ≤ E000</text>
+<text x="20" y="268" font-weight="600">2  COSEL</text><text x="20" y="286" fill="var(--soft)">checks 8000 ≤ start, end ≤ DF00</text>
 <text x="20" y="322" font-weight="600">3  FN (BASIC)</text><text x="20" y="340" fill="var(--soft)" class="mono">CLEAR 256,ORG</text>
 <text x="530" y="440" font-weight="600">↺ repeat for each chunk (the dots on screen)</text>
 <text x="20" y="470" font-weight="600">4  CORUN</text><text x="20" y="488" fill="var(--soft)">CALL entry: the app runs, using NOPEN/NREAD for the network</text>

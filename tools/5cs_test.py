@@ -125,7 +125,7 @@ def main() -> int:
     b.cmd("reset")                          # a game left running would eat our keys
     time.sleep(4)
     b.to_basic()
-    b.basic("CLEAR 256,57344")
+    b.basic("CLEAR 256,57088")
     b.load_co(os.path.join(ROOT, "m100", "FUJI.CO"))
     b.load_co(os.path.join(ROOT, "m100", "FNK.CO"))
     b.write(SYM["FURI"], b"host:/m100/5CSTUD.CO\0")
@@ -134,8 +134,9 @@ def main() -> int:
     assert err == 0, f"COSEL FERR={err:02X}"
     print(f"5CSTUD.CO at {org:04X}")
     b.basic("CLS")
-    for addr in range(0xEB10, 0xEB10 + 3 * 69, 23):   # empty key store: asks for a name
-        b.write(addr, bytes(23))
+    nkeys = SYM["NKEYS"] * SYM["KSLOT"]     # empty key store: asks for a name
+    for i in range(0, nkeys, 23):
+        b.write(SYM["FKEYS"] + i, bytes(min(23, nkeys - i)))
     b.type(f"CLEAR 256,{org}:CALL 57347:PRINT \"FERR\";PEEK({SYM['FERR']})")
     t0 = time.time()
     rows = wait(b, "your name", 120)

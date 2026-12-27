@@ -1,6 +1,6 @@
 /* fujinet-lib compatibility for the Model 100 (app keys only).
  *
- * App keys live in the kernel's key store in RAM (3 keys of up to 64
+ * App keys live in the kernel's key store in RAM (7 keys of up to 64
  * bytes, docs/co-apps.md), not on the FujiNet device.
  */
 #ifndef FUJINET_FUJI_H
@@ -10,6 +10,8 @@
 #include <stdbool.h>
 #include <fujinet-platform.h>
 #include <fujinet-err.h>
+
+#define MAX_APPKEY_LEN 64
 
 enum AppKeySize
 {

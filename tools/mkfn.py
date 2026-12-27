@@ -64,10 +64,11 @@ def main() -> int:
     abi = fnk_blob[6 + ksig - segs[0][0] + 2]
     vers = segs[1][1][fuji["VERS"] - segs[1][0]]
     forg, ferr = fnk["FORG"], fnk["FERR"]
-    kbase = segs[0][0]
+    kbase = segs[0][0]          # code and jump table (E000)
+    ceiling = fnk["KBASE"]      # lowest kernel byte: BASIC must stay below it
 
     lines = [
-        f"10 SCREEN 0,0:CLEAR 256,{kbase}:ON ERROR GOTO 90",
+        f"10 SCREEN 0,0:CLEAR 256,{ceiling}:ON ERROR GOTO 90",
         f"20 IF PEEK({ksig})<>70 OR PEEK({ksig + 1})<>75 OR PEEK({ksig + 2})<>{abi} OR "
         f"PEEK({fuji['BASE']})<>195 OR PEEK({fuji['VERS']})<>{vers} THEN GOSUB 1000",
         f"30 CALL {kbase}:A=PEEK({forg})+256*PEEK({forg + 1}):IF A=0 THEN CLS:MENU",

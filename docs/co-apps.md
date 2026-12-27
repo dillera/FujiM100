@@ -43,11 +43,13 @@ F100 ├────────────────────────
 F000 ├──────────────────────────────┤
      │ FUJI driver  ABI v2          │  EC00-EFFF  (existing: INIT/XFER/SEND/RECV/CLOSE/SETCLK)
 EC00 ├──────────────────────────────┤
-     │ FNK data (768 B)             │  E900-EBFF  vars, URIs, TNFS host, launcher table, keys
+     │ FNK data (768 B)             │  E900-EBFF  vars, TNFS host, launcher table, 7 app keys
 E900 ├──────────────────────────────┤
      │ FNK code (2.25 KB)           │  E000-E8FF  jump table at E000, launcher UI,
      │                              │             network/file services, .CO loader
-E000 ├──────────────────────────────┤  ◀── KBASE (57344) = lowest kernel byte
+E000 ├──────────────────────────────┤
+     │ FNK scratch (256 B)          │  DF00-DFFF  FURI, FCWD (never initialised)
+DF00 ├──────────────────────────────┤  ◀── KBASE (57088) = lowest kernel byte
      │ APP WINDOW (one app at once) │  app ORG = (KBASE - footprint) & FF00
      │ code + data + bss of the app │  (top-aligned: small apps leave more RAM free)
 ORG  ├──────────────────────────────┤  ◀── HIMEM while an app runs (CLEAR 256,ORG)
@@ -58,19 +60,23 @@ ORG  ├────────────────────────
 0000-7FFF  ROM
 ```
 
-Kernel: E000-F5EF = 5,616 bytes. That leaves 8000-DFFF = **24,576 bytes** for RAM
+Kernel: DF00-F5EF = 5,872 bytes. That leaves 8000-DEFF = **24,320 bytes** for RAM
 files, BASIC and the app window together.
 
 ### Why these addresses
 
 - **EC00 stays where it is.** `FNCFG.DO` and the tests already `CALL 60416…`. The new
   code goes *below* the driver, so driver ABI v2 doesn't change.
-- **Code in E000-E8FF** (2,295 bytes used, E000-E8F6: **9 bytes left**): jump table,
-  signature `'F','K',ABI` at E02D (57389), launcher, services. The next addition moves
-  KBASE down a page (DFxx -> apps lose 256 bytes; FN, build-co.sh and the COSEL check
-  follow KBASE).
+- **Code in E000-E8FF** (2,303 bytes used, E000-E8FE: **1 byte left**): jump table,
+  signature `'F','K',ABI` at E02D (57389), launcher, services. The next code addition
+  has to move the code (and the jump table) or shrink something.
+- **Scratch page DF00-DFFF** (ABI 3): `FURI` and `FCWD`, which are rebuilt on every use
+  (LAUNCH copies FHOST to FCWD, COSEL fills FURI), so they need no initialisation. Moving
+  them out of E900 made room for 7 app-key slots. KBASE = DF00 is the app ceiling;
+  FN's CLEAR, build-co.sh and the COSEL check follow it (`KBASE` in `m100/FNK.SYM`).
 - **Data at E900-EBFF**, separate from code, so a reinstall never wipes it. The
-  launcher initialises it once (when the `'FN'` signature is missing). The
+  launcher initialises it when the `'FN'` signature is missing or `FABI` is not the
+  kernel's ABI (a layout change wipes the host and the keys once). The
   authoritative addresses are in `m100/FNK.SYM`:
 
   | Addr | Size | What |
@@ -86,14 +92,14 @@ files, BASIC and the app window together.
   | E913 | 9 | CORUN state, launcher page/count/more, saved SP |
   | E91C | 1 | `FNOPN`: 1 while a network session is open |
   | E91D | 2 | `FTRY`: NREAD NotReady retries left |
-  | E920 | 128 | `FURI`: selected app's URI (also input scratch) |
-  | E9A0 | 128 | `FCWD`: launcher's current directory |
-  | EA20 | 64 | `FHOST`: launcher base URI, e.g. `tnfs://host/m100/` |
-  | EA60 | 168 | launcher entries (6 x 28) |
-  | EB10 | 240 | app-key store: 3 slots x (creator u16, app, key, len, value[64]) |
+  | E920 | 64 | `FHOST`: launcher base URI, e.g. `tnfs://host/m100/` |
+  | E960 | 168 | launcher entries (6 x 28) |
+  | EA08 | 483 | app-key store: 7 slots x (creator u16, app, key, len, value[64]) |
+  | DF00 | 128 | `FURI`: selected app's URI (also input scratch), scratch page |
+  | DF80 | 128 | `FCWD`: launcher's current directory, scratch page |
 
 - **Apps are top-aligned to KBASE.** Each app is linked with
-  `ORG = (0xE000 - footprint) & 0xFF00`. Their ORGs differ, but every app ends at or
+  `ORG = (KBASE - footprint) & 0xFF00`, KBASE = DF00. Their ORGs differ, but every app ends at or
   just below the kernel. z88dk's `.CO` length includes bss (it runs to `__tail`), so
   COSEL's end <= KBASE check covers the whole app.
 - **RXBUF stays 1264 B.** A 5cardstud state reply is ~420 B, and the loader reads TNFS
@@ -114,7 +120,7 @@ Fixed once published; new calls take the next slot. Apps check the ABI byte at
 E02F (57391) before calling anything newer. Status codes come back in A and `FERR`:
 0 ok, 1-8 driver STAT, 80H+n device status n, 20H short `.CO` header, 21H `.CO` does
 not fit below the kernel, 22H HIMEM above the app's start, 23H file ended early,
-24H nothing selected, 25H URI too long (NOPEN: over 200), 26H open not accepted,
+24H nothing selected, 25H URI too long (NOPEN: over 237), 26H open not accepted,
 27H no network session open, 28H read reply out of step (offset echo or length),
 29H app-key store full, 2AH app-key value over 64 bytes, FFH not implemented.
 
@@ -149,7 +155,7 @@ POST/PUT bodies, HTTP status (Info).
 
 ```
  Stage 0  (once)        RUN "COM:98N1ENN" (or the cassette, below) delivers FN
- Stage 1  FN  (MENU)    SCREEN 0,0 : CLEAR 256,57344 ; kernel missing/old -> reinstall
+ Stage 1  FN  (MENU)    SCREEN 0,0 : CLEAR 256,57088 ; kernel missing/old -> reinstall
  Stage 2  launcher      CALL 57344: host/directory screens, pick a .CO -> FORG
  Stage 3  FN            CLEAR 256,FORG : CALL 57347 (CORUN streams it in and runs it)
  Stage 4  app           runs; when main() returns, CORUN returns to FN -> launcher again
@@ -224,8 +230,8 @@ from source (not in Homebrew; `~/code/z88dk`, `./build.sh -p m100` with
 `C_INCLUDE_PATH`/`LIBRARY_PATH` pointing at Homebrew for gmp).
 
 1. Pass 1 links at 9000H and reads `__tail` from the map: footprint = code + data + bss.
-2. Pass 2 links at `ORG = (0xE000 - footprint) & 0xFF00` and checks `__tail <= E000`.
-3. Pragmas: `CRT_MAX_HEAP_ADDRESS=0xE000` (z88dk's default heap limit F500 is inside
+2. Pass 2 links at `ORG = (0xDF00 - footprint) & 0xFF00` and checks `__tail <= DF00`.
+3. Pragmas: `CRT_MAX_HEAP_ADDRESS=0xDF00` (z88dk's default heap limit F500 is inside
    the kernel) and `CLIB_EXIT_STACK_SIZE=0`. z88dk's crt lowers SP for the atexit
    table and never restores it, so `main`'s final `ret` jumped to garbage. CORUN also
    saves and restores SP around the app as a second guard.
@@ -297,7 +303,10 @@ from +6; XFER via EC03). Reply payload starts at RXBUF+7; device status at RXBUF
   until eof or dataLen 0. Check offsetEcho == offset.
 - Keep the handle in `FNHND` (E905) and the running offset in `FOFF` (E907); NOPEN
   zeroes FOFF. Strip a leading `N:` from URLs (5cardstud builds `N:http://...`).
-- KGET/KPUT: 3 slots at FKEYS (EB10), 69 bytes each: creator u16, app, key, len,
+- Launcher paging: ListPages with a 1000-byte budget may return two pages; FMORE is
+  set when a second page came along or `more` is set (fixed 2026-12-27: N)ext never
+  reached apps 7-12 before).
+- KGET/KPUT: 7 slots at FKEYS (EA08), 69 bytes each: creator u16, app, key, len,
   value[64]; len 0 = free slot.
 - Bench: an HTTP server the daemon can reach (e.g. `python3 -m http.server` on the
   Mac). The daemon must run fujinet-nio's `fix/pty-write-eagain` branch (replies over

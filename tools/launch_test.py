@@ -42,7 +42,7 @@ def main() -> int:
     b.cmd("load FN.DO")                   # (socket load drops VirtualT to MENU)
     time.sleep(2)
     b.to_basic()
-    b.basic("CLEAR 256,57344")
+    b.basic("CLEAR 256,57088")
     b.write(0xE000, bytes(64))            # kernel code gone ...
     b.write(0xE900, bytes(32))            # ... and its data area (forces the host prompt)
     b.type('LOAD "FN.DO"')

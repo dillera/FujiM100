@@ -13,7 +13,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 Z88DK="${Z88DK:-$HOME/code/z88dk}"
 export PATH="$Z88DK/bin:$PATH" ZCCCFG="$Z88DK/lib/config"
-KBASE=$((0xE000))
+KBASE=$((0xDF00))   # FNK KBASE (m100/FNK.SYM): its scratch page DF00, code E000
 LOWEST=$((0x8000))
 NAME="$1"; shift
 [ ${#NAME} -le 6 ] || { echo "app name must be 6 chars max (M100 file names)"; exit 1; }

@@ -13,7 +13,7 @@
 ;                       close the port and return when the app returns
 ;   E006 57350 COSEL    HL -> NUL-terminated URI: read + check the .CO header,
 ;                       FORG = load address. A / FERR = status
-;   E009 57353 NOPEN    HL -> NUL-terminated URL (a leading "N:" / "Nn:" is
+;   E009 57353 NOPEN    HL -> NUL-terminated URL, <= 237 chars (a leading "N:" / "Nn:" is
 ;                       skipped), A = method (1 GET 2 POST 3 PUT 4 DELETE
 ;                       5 HEAD). One session at a time; an open one is closed
 ;                       first. A / FERR = status
@@ -41,8 +41,9 @@
 
         ORG  0E000H
 
-KBASE   EQU  0E000H
-ABIVER  EQU  2                ; 2: NOPEN/NREAD/NCLOSE, KGET/KPUT
+KBASE   EQU  0DF00H           ; lowest kernel byte: scratch page DF00, code E000
+ABIVER  EQU  3                ; 2: NOPEN/NREAD/NCLOSE, KGET/KPUT
+                              ; 3: KBASE DF00, 7 key slots
 
 ; ---- FUJI driver ABI v2 (m100/FUJI.ASM)
 DINIT   EQU  0EC00H
@@ -66,7 +67,7 @@ MENU    EQU  5797H            ; ROM main menu
 FILEDEV EQU  0FEH             ; FujiBus FILE device
 NETDEV  EQU  0FDH             ; FujiBus NetworkDevice
 NTRIES  EQU  2000             ; NREAD retries while the device says NotReady
-NKEYS   EQU  3                ; app-key slots
+NKEYS   EQU  7                ; app-key slots
 KSLOT   EQU  69               ;   creator2 app1 key1 len1 value64
 KVMAX   EQU  64
 FREADC  EQU  03H              ;   READ
@@ -240,12 +241,15 @@ LQUIT:  LXI  H,0
         JMP  SETERR
 
 ; ---------------------------------------------------------------- DATINI
-; Initialise the data area once (no 'FN' signature yet).
+; Initialise the data area once (no 'FN' signature yet, or another layout).
 DATINI: LDA  FSIG
         CPI  'F'
         JNZ  DI1
         LDA  FSIG+1
         CPI  'N'
+        JNZ  DI1
+        LDA  FABI
+        CPI  ABIVER
         RZ
 DI1:    LXI  H,FSIG
         LXI  B,DATEND-FSIG
@@ -366,12 +370,14 @@ LP0:    MOV  A,M
         MVI  B,FLISTC
         CALL FXFER
         RNZ
-        LDA  RXBUF+8          ; flags: bit0 = more pages
-        ANI  1
-        STA  FMORE
         LDA  RXBUF+18         ; page count
         ORA  A
         RZ
+        DCR  A                ; more: a second page came along (the budget
+        LXI  H,RXBUF+8        ;   fits two, and bit0 then says nothing of
+        ORA  M                ;   it), or a flag (bit0 more after these;
+                              ;   bit1, a name cut, at worst an empty N)ext)
+        STA  FMORE
         LDA  RXBUF+19         ; entries on this page
         CPI  PGSIZE+1
         JC   LP1
@@ -856,7 +862,7 @@ NO1:    MOV  A,M
         INX  D
         INR  C
         MOV  A,C
-        CPI  201
+        CPI  238              ; URL <= 237: 13 + 237 = 250 parameter bytes (driver max)
         JC   NO1
         MVI  A,25H
         JMP  SETERR
@@ -1295,11 +1301,18 @@ MANY:   DB   " - any key",0
 CODEND  EQU  $
 
 ; ================================================================ data
+; DF00-DFFF: scratch, never initialised (FCWD is rebuilt from FHOST on every
+; LAUNCH, FURI by every COSEL).
+        ORG  0DF00H
+FURI:   DS   128              ; DF00 selected .CO URI (also input scratch)
+FCWD:   DS   128              ; DF80 launcher's current directory URI
+
 ; E900-EBFF. Not part of the code image: LAUNCH initialises it only when the
-; 'FN' signature is missing, so kernel updates keep the host and app keys.
+; 'FN' signature or the ABI byte does not match, so kernel updates keep the
+; host and app keys.
         ORG  0E900H
 FSIG:   DS   2                ; E900 'F','N'
-FABI:   DS   1                ; E902 ABI version
+FABI:   DS   1                ; E902 ABI version of this layout
 FORG:   DS   2                ; E903 selected app's load address, 0 = none
 FNHND:  DS   2                ; E905 network handle
 FOFF:   DS   4                ; E907 file/network offset
@@ -1318,12 +1331,10 @@ FSP:    DS   2                ; E91A SP saved by CORUN while the app runs
 FNOPN:  DS   1                ; E91C 1 while a network session is open
 FTRY:   DS   2                ; E91D NREAD NotReady retries left
         ORG  0E920H
-FURI:   DS   128              ; E920 selected .CO URI (also input scratch)
-FCWD:   DS   128              ; E9A0 launcher's current directory URI
-FHOST:  DS   64               ; EA20 launcher base URI (tnfs://host/m100/)
-FTAB:   DS   6*SLOT           ; EA60 launcher entries
-        ORG  0EB10H
-FKEYS:  DS   240              ; EB10 app keys: 3 x (creator2 app1 key1 len1 value64)
+FHOST:  DS   64               ; E920 launcher base URI (tnfs://host/m100/)
+FTAB:   DS   6*SLOT           ; E960 launcher entries
+FKEYS:  DS   NKEYS*KSLOT      ; EA08 app keys: 7 x (creator2 app1 key1 len1 value64)
+        DS   0EC00H-$         ; spare
 DATEND  EQU  $                ; EC00
 
         END
