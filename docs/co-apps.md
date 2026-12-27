@@ -17,6 +17,9 @@ Decisions (2026-12-27):
 4. **App keys live in RAM on the Model 100**, in a key store inside the kernel's
    data area, not in fujinet-nio.
 
+Diagram: [fnk-diagram.html](fnk-diagram.html) shows the memory map to scale and how the
+launcher loads a `.CO` from TNFS (open it in a browser).
+
 ## The idea in one paragraph
 
 A `.CO` in the Model 100's RAM file system costs its size **twice**: once as a file in
