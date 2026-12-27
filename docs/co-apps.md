@@ -232,10 +232,33 @@ Only the platform layer is new. The rest is shared C:
 
 ## Build order
 
-1. FNK: jump table, `FREAD`, `CORUN`, `EXIT`, then a "hello" `.CO` built with z88dk
-   at a top-aligned ORG and loaded from `host:/m100/` on the bench. This proves the
-   loader and the crt.
-2. FNK launcher UI, `FN.BA`, `FNBOOT.DO` generation (vtctl load on the bench).
-3. `NOPEN/NREAD/NCLOSE`, `KGET/KPUT`, the fujinet-lib shim.
+1. ~~FNK loader + z88dk HELLO.CO from `host:/m100/`~~: done, `tools/fnk_test.py`.
+2. ~~Launcher, FN stub/installer~~: done, `tools/launch_test.py` (install from a wiped
+   kernel, browse, run HELLO, return, quit).
+3. **Next:** `NOPEN/NREAD/NCLOSE`, `KGET/KPUT`, `apps/include/fnk.h` + fujinet-lib shim,
+   and a test app that does an HTTP GET and saves/reads an app key.
 4. 5cardstud M100 platform layer.
-5. fujinet-nio raw bootstrap push (console + CLI), then real hardware.
+5. fujinet-nio raw bootstrap push (console + CLI), cassette WAV, then real hardware.
+
+### Step 3 notes (NetworkDevice 0xFD, fujinet-nio docs/network_device_protocol.md)
+
+Requests go in TXBUF the same way as FILE ones (dev, cmd, descr 0 at +5, params
+from +6; XFER via EC03). Reply payload starts at RXBUF+7; device status at RXBUF+6.
+
+| Cmd | Request params | Reply payload |
+|-----|----------------|---------------|
+| Open 01 | `ver 1, method (GET=1 POST=2 PUT=3 DELETE=4 HEAD=5), flags (bit1 follow redirects), u16 urlLen, url, u16 headerCount=0, u32 bodyLenHint=0, u16 respHeaderCount=0` | `ver, flags (bit0 accepted), u16 0, u16 handle, u8 proto_flags` |
+| Read 02 | `ver, u16 handle, u32 offset, u16 maxBytes` | `ver, flags (bit0 eof, bit3 available valid), u16 available, u16 handle, u32 offsetEcho, u16 dataLen, data` (data at RXBUF+19) |
+| Close 04 | `ver, u16 handle` | `ver, 0, u16 0` |
+
+- Status `NotReady` = 4 (StatusCode: Ok 0, DeviceNotFound 1, InvalidRequest 2,
+  DeviceBusy 3, NotReady 4, IOError 5, Timeout 6, InternalError 7, Unsupported 8).
+  Open may complete asynchronously: NREAD retries on NotReady (bounded) and reads
+  until eof or dataLen 0. Check offsetEcho == offset.
+- Keep the handle in `FNHND` (E905) and the running offset in `FOFF` (E907); NOPEN
+  zeroes FOFF. Strip a leading `N:` from URLs (5cardstud builds `N:http://...`).
+- KGET/KPUT: 3 slots at FKEYS (EB10), 69 bytes each: creator u16, app, key, len,
+  value[64]; len 0 = free slot.
+- Bench: an HTTP server the daemon can reach (e.g. `python3 -m http.server` on the
+  Mac). The daemon must run fujinet-nio's `fix/pty-write-eagain` branch (replies over
+  ~1 KB); the submodule is checked out on it, while the superproject pins upstream.
