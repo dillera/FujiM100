@@ -7,7 +7,7 @@ loaded through the kernel with an empty key store. The LCD is read back
   now page    the place in the top bar, the big temperature, "feels", the
               sky, humidity, wind, sunrise, today's line, and the 32x32
               picture (mkicons.py's) for the first made-up code (0: clear)
-  forecast    SPACE: the six days' names, 24x24 pictures (codes 0 1 2 3 45
+  forecast    N: the six days' names, 24x24 pictures (codes 0 1 2 3 45
               61 -> clear, mainly, partly, cloudy, fog, rain), high/low, rain
   Q           back to BASIC, FERR 0, no session left open
 
@@ -150,7 +150,7 @@ def run() -> int:
     assert any(big), "no big temperature"
     print("now page: ok")
 
-    b.type(" ", enter=False)
+    b.type("n", enter=False)              # N turns the page
     time.sleep(2)
     rows = stable_rows(b)
     lcd_png(rows, os.path.join(ROOT, "run", "wxicon-days.png"))
