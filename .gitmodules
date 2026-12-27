@@ -8,3 +8,6 @@
 [submodule "5cardstud"]
 	path = 5cardstud
 	url = https://github.com/dillera/fujinet-5cardstud.git
+[submodule "iss-tracker"]
+	path = iss-tracker
+	url = https://github.com/dillera/fujinet-iss-tracker.git
